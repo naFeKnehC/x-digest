@@ -1,0 +1,19 @@
+# 凭据
+.env
+.secrets/
+
+# 运行产物
+out/
+tmp/*
+!tmp/README.md
+data/raw/
+data/structured/
+data/digest/
+data/roster/
+data/state.json
+
+# 备份与缓存
+_backup/
+__pycache__/
+*.pyc
+.DS_Store
