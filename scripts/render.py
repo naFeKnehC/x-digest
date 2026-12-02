@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""渲染层：data/structured + data/digest → out/<date>.html|.md。
+"""渲染层：data/structured + data/digest → out/<date>/<date>.html|.md。
 
 卡片只展示：头像、发帖人、时间、中文摘要、中文正文（有翻译时）、为什么值得看。
 不再重复展示「中文翻译」标签和英文原文。
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import html
 import os
+import re
 import sys
 from datetime import datetime
 
@@ -23,18 +24,17 @@ CATEGORY_ORDER = ["工作流与产品", "模型与能力", "研究与方法", "�
                   "人事与组织", "安全", "基建与平台", "AI 官方速览", "其他"]
 TIER_LABEL = {"must": "必看", "watch": "观察", "maybe": "可能有价值"}
 NO_TEXT_LANGS = {"zxx", "art", "qst"}
-DOWN_REASONS = ("不感兴趣", "水", "已知道", "广告")
 SHORT_POST_MAX = 90     # 短于这个字数就是「一眼能读完」，不给总结只放原文
 
 HTML_STYLE = """
 :root{
   --bg:#f7f7f5; --card:#fff; --text:#1a1a18; --muted:#6b6b66;
-  --line:#e6e6e1; --accent:#2f5d50; --up:#1f7a4d; --down:#b4483c;
+  --line:#e6e6e1; --accent:#2f5d50; --down:#b4483c;
   --tab:#e9e9e4;
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#141413; --card:#1e1e1c; --text:#ecece8; --muted:#9a9a94;
-         --line:#2e2e2b; --accent:#7fc4ac; --up:#5ec98d; --down:#e07b6e;
+         --line:#2e2e2b; --accent:#7fc4ac; --down:#e07b6e;
          --tab:#262624; }
 }
 *{box-sizing:border-box}
@@ -45,8 +45,21 @@ body{
   line-height:1.65; font-size:15px;
 }
 .wrap{max-width:720px; margin:0 auto; padding:32px 16px 96px}
-header h1{font-size:24px; margin:0 0 6px; letter-spacing:-.01em}
+header h1{font-size:24px; margin:0 0 10px; letter-spacing:-.01em}
 .meta{color:var(--muted); font-size:13px; margin-bottom:18px}
+.brief{
+  font-size:14.5px; margin:0 0 20px; padding:12px 16px;
+  border-left:3px solid var(--accent); background:var(--tab);
+  border-radius:0 10px 10px 0; opacity:.95;
+}
+.brief::before{content:"今日导读"; display:block; font-size:12px; letter-spacing:.04em;
+  color:var(--accent); font-weight:600; margin-bottom:6px}
+.brief-list{list-style:none; margin:0; padding:0}
+.brief-list li{position:relative; padding-left:14px; margin:3px 0}
+.brief-list li::before{content:"·"; position:absolute; left:1px; top:-1px;
+  color:var(--accent); font-weight:700}
+.stats{font-size:12.5px; color:var(--muted); margin-top:28px; padding-top:14px;
+  border-top:1px solid var(--line)}
 .tabs{display:inline-flex; background:var(--tab); border-radius:10px; padding:3px;
       margin-bottom:22px; flex-wrap:wrap; max-width:100%}
 .tabs button{
@@ -57,22 +70,60 @@ header h1{font-size:24px; margin:0 0 6px; letter-spacing:-.01em}
   box-shadow:0 1px 2px rgba(0,0,0,.08)}
 section.view{display:none}
 section.view.on{display:block}
-.off-head{margin:24px 0 10px; padding-top:16px; border-top:1px solid var(--line)}
+/* 分类导航：移动端为右侧抽屉（点右下/右侧「分类」按钮弹出）；宽屏常驻内容右侧空白 */
+.catfab{
+  position:fixed; z-index:15; right:0; top:50%; transform:translateY(-50%);
+  writing-mode:vertical-rl; letter-spacing:.15em;
+  border:1px solid var(--line); border-right:0; border-radius:10px 0 0 10px;
+  background:var(--card); color:var(--accent); font:inherit; font-size:13px;
+  padding:12px 6px; cursor:pointer; box-shadow:-2px 0 8px rgba(0,0,0,.08);
+}
+.catmask{
+  position:fixed; inset:0; z-index:30; background:rgba(0,0,0,.35);
+  opacity:0; pointer-events:none; transition:opacity .2s;
+}
+.catmask.show{opacity:1; pointer-events:auto}
 .catnav{
-  position:sticky; top:0; z-index:5; background:var(--bg);
-  display:none; gap:6px; flex-wrap:wrap; padding:8px 0 10px;
-  border-bottom:1px solid var(--line); margin-bottom:6px;
+  position:fixed; z-index:40; top:0; right:0; bottom:0;
+  width:min(78vw,260px); display:none; flex-direction:column; align-items:stretch;
+  gap:8px; padding:16px 14px; overflow:auto;
+  background:var(--card); border-left:1px solid var(--line);
+  box-shadow:-8px 0 24px rgba(0,0,0,.12);
+  transform:translateX(100%); transition:transform .25s ease;
 }
 .catnav.on{display:flex}
+.catnav.open{transform:none}
+.catnav-head{display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:4px; color:var(--muted); font-size:13px; font-weight:600}
+.catnav-x{border:0; background:transparent; color:var(--muted); font-size:20px;
+  line-height:1; cursor:pointer; padding:0 4px}
 .catnav button{
-  border:1px solid var(--line); background:transparent; color:var(--muted);
-  font:inherit; font-size:12.5px; padding:4px 11px; border-radius:999px; cursor:pointer;
+  border:1px solid var(--line); background:var(--card); color:var(--muted);
+  font:inherit; font-size:13px; padding:8px 12px; border-radius:10px; cursor:pointer;
+  text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .catnav button:hover{border-color:var(--accent); color:var(--accent)}
-.catnav button .n{opacity:.6; margin-left:5px}
+.catnav button .n{opacity:.6; margin-left:6px}
+body.nav-open{overflow:hidden}
+@media (min-width:1080px){
+  /* 宽屏：收成内容右侧的常驻目录，左对齐一列 */
+  .catfab, .catmask{display:none}
+  .catnav{
+    top:50%; bottom:auto; right:calc((100vw - 720px)/2 - 168px);
+    transform:translateY(-50%);
+    width:max-content; max-width:none; padding:0; gap:6px; overflow:visible;
+    background:none; border:0; box-shadow:none;
+  }
+  .catnav.open{transform:translateY(-50%)}
+  .catnav-head{display:none}
+  .catnav button{
+    font-size:12px; padding:3px 10px; border-radius:999px;
+    box-shadow:0 1px 3px rgba(0,0,0,.07);
+  }
+}
 h2{font-size:14px; font-weight:600; color:var(--muted);
    letter-spacing:.04em; margin:28px 0 10px; padding-bottom:6px;
-   border-bottom:1px solid var(--line); scroll-margin-top:56px}
+   border-bottom:1px solid var(--line); scroll-margin-top:16px}
 .card{
   background:var(--card); border:1px solid var(--line); border-radius:12px;
   padding:16px 18px; margin-bottom:10px;
@@ -135,191 +186,117 @@ details.more .full{
 .tag.event{color:var(--text); border-style:dashed}
 a.src{font-size:12.5px; color:var(--accent); text-decoration:none}
 a.src:hover{text-decoration:underline}
-.vote{margin-left:auto; display:flex; gap:4px}
-.vote button{
-  border:1px solid var(--line); background:transparent; color:var(--muted);
-  width:32px; height:28px; border-radius:8px; cursor:pointer; font-size:14px;
-  transition:all .12s;
+/* 聚合块：整体总结 + 名词解释 + 各方观点 */
+.esummary{font-size:15px; margin:2px 0 10px; padding:10px 14px; background:var(--tab);
+  border-radius:10px}
+.esummary::before{content:"整体总结 · "; color:var(--accent); font-weight:600; font-size:13px}
+.terms{margin:0 0 12px; padding:8px 12px; border:1px solid var(--line);
+  border-radius:10px; font-size:13px; line-height:1.75; color:var(--muted)}
+.terms summary{cursor:pointer; color:var(--accent); font-weight:600; font-size:12.5px;
+  letter-spacing:.02em; list-style:none}
+.terms summary::-webkit-details-marker{display:none}
+.terms summary::after{content:" ▾"; opacity:.6}
+.terms[open] summary::after{content:" ▴"}
+.terms .terms-body{margin-top:6px}
+.terms p{margin:0}
+.terms b{font-weight:600; color:var(--text)}
+.event-card{padding-bottom:14px}
+.event-card .card-head .author{font-size:15px}
+.eview{border-top:1px solid var(--line); padding:11px 0 0; margin-top:11px}
+.eview:first-of-type{border-top:0; padding-top:2px; margin-top:0}
+.eview-head{display:flex; align-items:center; gap:7px; margin-bottom:5px; flex-wrap:wrap}
+.eview-head .avatar-wrap{width:24px; height:24px}
+.eview-head .avatar-wrap img{width:24px; height:24px}
+.eview-head .name{font-weight:600; font-size:13.5px}
+.eview-head .handle{color:var(--muted); font-size:12px}
+.eview-head .range{color:var(--muted); font-size:12px; margin-left:auto}
+.eview-head .tag, .thread .tag{font-size:11px; padding:1px 6px}
+.eview-line{font-size:14.5px; margin:0 0 4px}
+.eview .thread{margin:6px 0 2px}
+/* 新结构：内容项卡 + 来源帖子列表 + 主题组卡 */
+.content-card .sources{margin:4px 0 10px}
+/* 来源帖子默认折叠：每张内容项的来源树/紧凑来源都包在原生 details 里，点开再看 */
+details.sources-fold, div.sources-plain{
+  border:1px solid var(--line); border-radius:10px; padding:8px 12px;
+  background:var(--tab); font-size:13.5px;
 }
-.vote button:hover{border-color:var(--accent); color:var(--accent)}
-.vote button.on-up{background:var(--up); border-color:var(--up); color:#fff}
-.vote button.on-down{background:var(--down); border-color:var(--down); color:#fff}
-.vote button.star{border-color:var(--accent); color:var(--accent)}
-.vote button.star.on-star{background:var(--accent); border-color:var(--accent); color:#fff}
-.reasons{display:none; gap:6px; flex-wrap:wrap; margin-top:10px}
-.reasons.show{display:flex}
-.reasons::before{content:"为什么踩？"; color:var(--muted); font-size:12px; align-self:center}
-.reasons button{
-  border:1px solid var(--line); background:transparent; color:var(--muted);
-  font:inherit; font-size:12px; padding:2px 10px; border-radius:999px; cursor:pointer;
+details.sources-fold summary{
+  cursor:pointer; color:var(--accent); font-weight:600; font-size:12.5px;
+  letter-spacing:.02em; list-style:none;
 }
-.reasons button.on{background:var(--down); border-color:var(--down); color:#fff}
-.bar{
-  position:fixed; left:0; right:0; bottom:0; z-index:20; background:var(--card);
-  border-top:1px solid var(--line); padding:10px 16px;
-  display:flex; gap:10px; align-items:center; justify-content:center;
-  font-size:13px; backdrop-filter:blur(8px);
+details.sources-fold summary::-webkit-details-marker{display:none}
+details.sources-fold summary::after{content:" ▾"; opacity:.6}
+details.sources-fold[open] summary::after{content:" ▴"}
+details.sources-fold .sources-fold-body{margin-top:6px}
+.source{border-top:1px solid var(--line); padding:9px 0 0; margin-top:9px}
+.source:first-child{border-top:0; padding-top:2px; margin-top:0}
+.source .eview-head{margin-bottom:4px}
+.source .eview-line{font-size:13px; margin:0 0 2px}
+.source details.more{margin:4px 0 0}
+.source a.src{margin-top:2px; display:inline-block}
+/* 来源关系树：多根并列、子帖递进缩进、左侧纵向连接线 + 分叉端点，适配深色与手机宽度 */
+.src-tree{margin:0}
+.src-tree > .src-node + .src-node{margin-top:6px; padding-top:6px; border-top:1px dashed var(--line)}
+.src-node{position:relative}
+.src-node-body{position:relative; padding:6px 0}
+.src-node-body .eview-head{margin-bottom:4px}
+.src-node-body .eview-line{font-size:13px; margin:0 0 2px}
+.src-node-body details.more{margin:4px 0 0}
+.src-node-body a.src{margin-top:2px; display:inline-block}
+.src-kids{margin-left:24px; padding-left:16px}
+.src-kids > .src-node::before{
+  content:""; position:absolute; left:-16px; top:0; bottom:-1px;
+  border-left:2px solid var(--line);
 }
-.bar .count{color:var(--muted)}
-.bar button{
-  background:var(--accent); color:#fff; border:none; border-radius:8px;
-  padding:7px 14px; font-size:13px; cursor:pointer;
+.src-kids > .src-node:last-child::before{bottom:auto; height:18px}
+.src-kids > .src-node > .src-node-body::before{
+  content:""; position:absolute; left:-16px; top:16px; width:16px;
+  border-top:2px solid var(--line);
 }
-.toast{
-  position:fixed; bottom:64px; left:50%; transform:translateX(-50%); z-index:30;
-  background:var(--text); color:var(--bg); padding:8px 16px; border-radius:8px;
-  font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none;
+.src-kids > .src-node > .src-node-body::after{
+  content:""; position:absolute; left:-19px; top:13px; width:8px; height:8px;
+  border-radius:50%; background:var(--accent);
 }
-.toast.show{opacity:1}
+/* 新结构三层：主题组（事件容器）→ 内容项（实底卡）→ 来源帖子（第三层） */
+.content-group{
+  background:var(--tab); border:1px solid var(--line);
+  border-left:4px solid var(--accent); border-radius:12px;
+  padding:14px 14px 12px; margin-bottom:10px;
+}
+.content-group .group-head{
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:start;
+  column-gap:10px; row-gap:4px; margin-bottom:6px;
+}
+.content-group .group-head .tag{margin-top:2px}
+.content-group .group-title{
+  min-width:0; overflow-wrap:anywhere; margin:0;
+  font-size:17px; font-weight:700; color:var(--accent);
+  letter-spacing:-.01em; line-height:1.35;
+}
+.content-group .group-meta{
+  margin-top:3px; color:var(--muted); font-size:12.5px;
+  white-space:nowrap;
+}
+.group-cards{margin-top:10px}
+.group-cards .content-card{background:var(--card); margin-bottom:8px}
+.group-cards .content-card:last-child{margin-bottom:0}
+.item-title{font-size:16.5px; font-weight:700; margin:0 0 6px; line-height:1.35;
+  letter-spacing:-.01em}
+@media (max-width:480px){
+  .content-group{padding:12px 10px 10px}
+  .content-group .group-meta{grid-column:2 / -1; margin-top:0}
+  .group-cards .content-card{padding:14px 12px}
+  .src-kids{margin-left:14px; padding-left:10px}
+  .src-kids > .src-node::before{left:-10px}
+  .src-kids > .src-node > .src-node-body::before{left:-10px; width:10px}
+  .src-kids > .src-node > .src-node-body::after{left:-13px}
+  details.sources-fold, div.sources-plain{padding:6px 8px}
+}
 .foot{color:var(--muted); font-size:12.5px; margin-top:40px; line-height:1.8}
 """
 
 HTML_SCRIPT = """
 const DATE = document.body.dataset.date;
-const KEY = 'xdigest:' + DATE;
-const LIVE = location.protocol.startsWith('http');
-let state = {}, reasons = {}, interest = {};
-try { state = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { state = {}; }
-try { reasons = JSON.parse(localStorage.getItem(KEY + ':r') || '{}'); } catch (e) { reasons = {}; }
-try { interest = JSON.parse(localStorage.getItem(KEY + ':i') || '{}'); } catch (e) { interest = {}; }
-
-function save(){
-  try {
-    localStorage.setItem(KEY, JSON.stringify(state));
-    localStorage.setItem(KEY + ':r', JSON.stringify(reasons));
-    localStorage.setItem(KEY + ':i', JSON.stringify(interest));
-  } catch(e){}
-}
-
-function paint(){
-  document.querySelectorAll('.vote').forEach(v => {
-    const ids = idsOf(v), id = ids[0];
-    const up = v.querySelector('.up'), down = v.querySelector('.down');
-    const star = v.querySelector('.star');
-    up.classList.toggle('on-up', state[id] === 1);
-    down.classList.toggle('on-down', state[id] === -1);
-    if (star) star.classList.toggle('on-star', starOn(id, v));
-  });
-  // 「感兴趣」里取消兴趣的卡片挪到本视图末尾，不隐藏、也不移出
-  reorderMine();
-  document.querySelectorAll('.reasons').forEach(box => {
-    const id = idsOf(box)[0];
-    box.classList.toggle('show', state[id] === -1);
-    box.querySelectorAll('button').forEach(b =>
-      b.classList.toggle('on', reasons[id] === b.dataset.r));
-  });
-  const ids = Object.keys(state);
-  const upN = ids.filter(k => state[k] === 1).length;
-  const downN = ids.filter(k => state[k] === -1).length;
-  // 星默认跟随 AI，所以这里只数「用户自己标了不感兴趣」的
-  const offN = Object.keys(interest).filter(k => interest[k] === -1).length;
-  document.querySelector('.count').textContent = LIVE
-    ? '已实时保存 · 赞 ' + upN + ' · 踩 ' + downN + ' · 标不感兴趣 ' + offN
-    : '已标记 ' + (upN + downN + Object.keys(interest).length) + ' 条（赞 ' + upN + ' · 踩 ' + downN + ' · 标不感兴趣 ' + offN + '）';
-}
-
-// 一张卡可能代表一簇帖子（data-ids），也可能只有一条（data-id）
-function idsOf(el){
-  const raw = el.dataset.ids || el.dataset.id || '';
-  return raw.split(',').filter(Boolean);
-}
-
-// 星亮不亮：用户表过态就听用户的，没表态就跟随 AI 的 relevance
-function starOn(id, voteEl){
-  if (interest[id]) return interest[id] === 1;
-  const v = voteEl || document.querySelector('.vote[data-id="' + id + '"]');
-  return !!(v && v.dataset.ai === '1');
-}
-
-// 「感兴趣」视图重排：感兴趣的在上，取消了的挪到末尾并给个小标题
-function reorderMine(){
-  const sec = document.querySelector('section.view[data-view="mine"]');
-  if (!sec) return;
-  const cards = Array.from(sec.querySelectorAll('.card[data-id]'));
-  cards.forEach((c, i) => { if (c.dataset.ord === undefined) c.dataset.ord = i; });
-  const on = [], off = [];
-  cards.forEach(c => {
-    const v = c.querySelector('.vote');
-    (v && starOn(c.dataset.id, v) ? on : off).push(c);
-  });
-  const byOrd = (a, b) => Number(a.dataset.ord) - Number(b.dataset.ord);
-  on.sort(byOrd); off.sort(byOrd);
-  const old = sec.querySelector('.off-head');
-  if (old) old.remove();
-  on.forEach(c => sec.appendChild(c));
-  if (off.length) {
-    const h = document.createElement('div');
-    h.className = 'foot off-head';
-    h.textContent = '你标了不感兴趣的 ' + off.length + ' 条（点 ★ 放回上面）';
-    sec.appendChild(h);
-    off.forEach(c => sec.appendChild(c));
-  }
-}
-
-function areaOf(id){
-  const v = document.querySelector('.vote[data-id="' + id + '"]');
-  return (v && v.dataset.area) || 'all';
-}
-
-function push(id){
-  if (!LIVE) return;
-  fetch('/api/label', {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({tweet_id:id, verdict: state[id] || 0, date: DATE,
-                          area: areaOf(id), interest: interest[id] || 0,
-                          reason: state[id] === -1 ? (reasons[id] || null) : null})
-  }).catch(()=>{});
-}
-
-function setVote(id, v){
-  state[id] = (state[id] === v) ? 0 : v;
-  if (state[id] === 0) delete state[id];
-  if (state[id] !== -1) delete reasons[id];
-  save(); paint(); push(id);
-}
-
-// ★ 两态：亮＝感兴趣，暗＝不感兴趣（点一下翻转，AI 猜错了就靠这个纠正）
-function setInterest(id){
-  interest[id] = starOn(id) ? -1 : 1;
-  save(); paint(); push(id);
-}
-
-function setReason(id, r){
-  reasons[id] = (reasons[id] === r) ? undefined : r;
-  if (!reasons[id]) delete reasons[id];
-  save(); paint(); push(id);
-}
-
-function buildFeedback(){
-  const lines = ['#fb ' + DATE];
-  Object.keys(state).forEach(id => {
-    const mark = areaOf(id) === 'excluded' ? '!' : '';
-    if (state[id] === 1) lines.push(mark + '+ ' + id);
-    if (state[id] === -1) lines.push(mark + '- ' + id + (reasons[id] ? ' ' + reasons[id] : ''));
-  });
-  Object.keys(interest).forEach(id => {
-    lines.push((interest[id] === 1 ? '*+ ' : '*- ') + id);
-  });
-  return lines.join('\\n');
-}
-
-async function copyFeedback(){
-  if (Object.keys(state).length === 0){ toast('还没有标记任何一条'); return; }
-  const text = buildFeedback();
-  try { await navigator.clipboard.writeText(text); }
-  catch (e) {
-    const ta = document.createElement('textarea');
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    document.execCommand('copy'); ta.remove();
-  }
-  toast('已复制，粘贴到聊天里即可');
-}
-
-function toast(msg){
-  const el = document.querySelector('.toast');
-  el.textContent = msg; el.classList.add('show');
-  setTimeout(() => el.classList.remove('show'), 1800);
-}
 
 function switchView(name){
   document.querySelectorAll('.tabs button').forEach(b =>
@@ -329,45 +306,65 @@ function switchView(name){
   window.scrollTo({top: 0, behavior: 'smooth'});
 }
 
-document.querySelectorAll('.catnav button').forEach(btn => {
+// 移动端分类抽屉：右侧「分类」按钮展开，点遮罩 / × / 选分类后收起；宽屏常驻无需开关
+const catnav = document.querySelector('.catnav');
+const catmask = document.querySelector('.catmask');
+const catfab = document.querySelector('.catfab');
+function openNav(){
+  if (!catnav) return;
+  catnav.classList.add('open');
+  if (catmask) catmask.classList.add('show');
+  document.body.classList.add('nav-open');
+}
+function closeNav(){
+  if (!catnav) return;
+  catnav.classList.remove('open');
+  if (catmask) catmask.classList.remove('show');
+  document.body.classList.remove('nav-open');
+}
+if (catfab) catfab.addEventListener('click', openNav);
+if (catmask) catmask.addEventListener('click', closeNav);
+const catX = document.querySelector('.catnav-x');
+if (catX) catX.addEventListener('click', closeNav);
+// 切到宽屏常驻时收起抽屉，避免 open 状态残留锁住滚动
+const wideNav = window.matchMedia('(min-width:1080px)');
+if (wideNav.addEventListener) wideNav.addEventListener('change', e => { if (e.matches) closeNav(); });
+document.querySelectorAll('.catnav button[data-target]').forEach(btn => {
   btn.addEventListener('click', () => {
     const el = document.getElementById(btn.dataset.target);
     if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+    closeNav();
   });
 });
 
-document.querySelectorAll('.vote button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const id = btn.closest('.vote').dataset.id;
-    if (btn.classList.contains('star')) { setInterest(id); return; }
-    setVote(id, btn.classList.contains('up') ? 1 : -1);
-  });
-});
-document.querySelectorAll('.reasons button').forEach(btn => {
-  btn.addEventListener('click', () => setReason(btn.closest('.reasons').dataset.id, btn.dataset.r));
-});
 document.querySelectorAll('.tabs button').forEach(btn =>
   btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
-const copyBtn = document.querySelector('.bar .copy');
-if (copyBtn) copyBtn.addEventListener('click', copyFeedback);
-
-async function loadRemote(){
-  if (!LIVE) return;
-  try {
-    const r = await fetch('/api/labels?date=' + DATE);
-    const j = await r.json();
-    (j.labels || []).forEach(l => {
-      if (l.verdict) state[l.tweet_id] = l.verdict;
-      if (l.reason) reasons[l.tweet_id] = l.reason;
-      if (l.interest) interest[l.tweet_id] = l.interest;
-    });
-    save(); paint();
-  } catch (e) {}
+// 记住滚动位置：页面被重新加载（切换预览、刷新）时回到原处。
+// 只在真实浏览器里有效；T3 Code 等宿主的内置预览如果不执行页面脚本，就由宿主自己记。
+const SCROLL_KEY = 'xdigest:scroll:' + DATE;
+let scrollTimer = null;
+function saveScroll(){
+  if (scrollTimer) return;
+  scrollTimer = setTimeout(() => {
+    scrollTimer = null;
+    try { sessionStorage.setItem(SCROLL_KEY, String(window.scrollY)); } catch (e) {}
+  }, 200);
 }
-
-paint();
-loadRemote();
+function restoreScroll(){
+  let y = 0;
+  try { y = Number(sessionStorage.getItem(SCROLL_KEY) || 0); } catch (e) {}
+  if (!y) return;
+  let tries = 0;
+  const jump = () => {
+    window.scrollTo(0, y);
+    // 图片懒加载会把页面撑高，滚不到目标位置时再试几次
+    if (++tries < 6 && Math.abs(window.scrollY - y) > 4) setTimeout(jump, 250);
+  };
+  requestAnimationFrame(jump);
+}
+window.addEventListener('scroll', saveScroll, {passive: true});
+restoreScroll();
 """
 
 
@@ -431,6 +428,50 @@ def one_line(text: str, limit: int = 120) -> str:
     return first_sentence(" ".join((text or "").split()), limit)
 
 
+def _split_cn_sentences(text: str) -> list[str]:
+    """历史单段导读：在中文句末标点后切开，不按英文句号切数字/版本。
+
+    「REVIEW.md」「1.25 万亿」「v2.1.333」里的点都不算句末；只有 。！？ 等中文
+    （及半角 !?）收尾、且后面还有内容时才作为一个完整条目切出。
+    """
+    text = (text or "").strip()
+    out: list[str] = []
+    buf: list[str] = []
+    for i, ch in enumerate(text):
+        buf.append(ch)
+        if ch in "。！？!?":
+            rest = text[i + 1:].strip()
+            if rest:
+                out.append("".join(buf).strip())
+                buf = []
+    tail = "".join(buf).strip()
+    if tail:
+        out.append(tail)
+    return out or ([text] if text else [])
+
+
+def brief_items(brief: str) -> list[str]:
+    """把导读字符串拆成条目列表。
+
+    新计划约定每行一条（按换行拆）；历史单段导读在中文句末安全拆条。空行跳过，
+    已有的项目符号前缀（- * • · 等）剥掉，交给 ul/li 或 MD 列表统一排版。
+    """
+    raw = (brief or "").strip()
+    if not raw:
+        return []
+    if "\n" in raw:
+        parts = [ln.strip() for ln in raw.splitlines()]
+    else:
+        parts = _split_cn_sentences(raw)
+    items: list[str] = []
+    for p in parts:
+        p = (p or "").strip()
+        p = re.sub(r"^\s*(?:[-*•·]\s*)+", "", p)
+        if p:
+            items.append(p)
+    return items
+
+
 def make_card(post: dict, item: dict, area: str) -> dict:
     selected = bool(item.get("selected"))
     tier = item.get("tier") if selected else ("maybe" if item.get("tier") == "maybe" else None)
@@ -453,9 +494,11 @@ def make_card(post: dict, item: dict, area: str) -> dict:
         "author": post["author"],
         "created_at": post.get("created_at") or "",
         "time_local": local_time(post["created_at"]),
+        "selected": selected,
         "tier": tier,
         "tier_label": TIER_LABEL.get(tier or "", ""),
         "event": item.get("event") or "",
+        "topic": item.get("topic") or "",
         "thread": item.get("thread") or "",
         "category": item.get("category") or "其他",
         "summary": summary,
@@ -464,11 +507,67 @@ def make_card(post: dict, item: dict, area: str) -> dict:
         "why": item.get("why") or "",
         "exclude_reason": item.get("reason") or "",
         "relevance": item.get("relevance") or "",
+        "terms": [t for t in (item.get("terms") or [])
+                  if isinstance(t, dict) and (t.get("term") or "").strip()],
         "script": script,
     }
 
 
 TIER_RANK = {"must": 3, "watch": 2, "maybe": 1}
+
+
+def norm_name(s: str) -> str:
+    """事件 / 观点组名的规范化：去标点空格、统一小写。
+
+    只为容忍「Leopold 基金巨亏」和「Leopold基金巨亏」这类写法差异，
+    语义上是不是同一件事由 AI 写同一个名字来决定，脚本不做猜测。
+    """
+    return re.sub(r"[\s·・\-—_/\\|、,，。.：:;；()（）\[\]【】\"'“”‘’!！?？]+",
+                  "", (s or "").lower())
+
+
+def group_meta(groups: list | None) -> dict:
+    """digest.groups → {(kind, 规范化名字): {name, summary, terms}}。"""
+    meta: dict[tuple, dict] = {}
+    for g in groups or []:
+        if not isinstance(g, dict):
+            continue
+        name = (g.get("name") or "").strip()
+        if not name:
+            continue
+        kind = g.get("kind") or "event"
+        meta[(kind, norm_name(name))] = {
+            "name": name,
+            "summary": (g.get("summary") or "").strip(),
+            "terms": [t for t in (g.get("terms") or [])
+                      if isinstance(t, dict) and (t.get("term") or "").strip()],
+        }
+    return meta
+
+
+def collect_terms(cards: list[dict], extra: list[dict] | None = None) -> list[dict]:
+    """组级名词解释优先，再补条目自带的；按术语名去重。"""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for t in (extra or []) + [t for c in cards for t in (c.get("terms") or [])]:
+        key = norm_name(t.get("term"))
+        if key and key not in seen:
+            seen.add(key)
+            out.append({"term": t.get("term"), "explain": (t.get("explain") or "").strip()})
+    return out
+
+
+def auto_overview(cards: list[dict]) -> str:
+    """AI 没给组总结时的兜底：取前两条一句话拼起来，明确不是人工总结。"""
+    lines: list[str] = []
+    for c in cards:
+        t = (c.get("summary") or "").strip() or one_line(c.get("body") or "", 90)
+        if t and t not in lines:
+            lines.append(t)
+        if len(lines) >= 2:
+            break
+    return "；".join(lines)
+
 
 
 def dedupe_entries(entries: list[dict]) -> list[dict]:
@@ -526,6 +625,7 @@ def merge_group(group: list[dict]) -> dict:
         return dt.strftime("%m-%d %H:%M" if multi_day else "%H:%M")
 
     reasons = {(c.get("exclude_reason") or "").strip() for c in group}
+    mixed = len({(bool(c.get("selected")), c.get("tier")) for c in group}) > 1
     return {
         "kind": "cluster",
         "tweet_ids": [c["tweet_id"] for c in group],
@@ -538,45 +638,460 @@ def merge_group(group: list[dict]) -> dict:
         "entries": dedupe_entries(
             [{"tweet_id": c["tweet_id"], "time": entry_time(c),
               "summary": line(c), "body": c.get("body") or "",
-              "url": c["url"]} for c in group]),
+              "url": c["url"], "selected": c.get("selected"),
+              "tier": c.get("tier"), "tier_label": c.get("tier_label")} for c in group]),
+        "selected": any(c.get("selected") for c in group),
+        "mixed_tiers": mixed,
         "tier": best.get("tier"),
         "tier_label": best.get("tier_label"),
         "event": lead.get("event") or latest.get("event") or "",
+        "topic": lead.get("topic") or latest.get("topic") or "",
+        "thread": lead.get("thread") or latest.get("thread") or "",
         "category": lead.get("category") or latest.get("category") or "其他",
         "relevance": "high" if any(c.get("relevance") == "high" for c in group) else "",
+        "why": next((c.get("why") for c in group if c.get("why")), ""),
         "exclude_reason": next(iter(reasons)) if len(reasons) == 1 else "",
+        "terms": collect_terms(group),
     }
 
 
-def merge_clusters(cards: list[dict]) -> list[dict]:
-    """同一作者 + 同一 thread（其次 event）的多条，合成一张卡。
+def merge_author_group(group: list[dict]) -> dict:
+    """同一观点组内同一作者的多条：合成一张观点串；只有一条就原样返回。"""
+    return merge_group(group) if len(group) > 1 else group[0]
 
-    thread 由判断那一步的 AI 写：同一作者短时间内表达同一论点的几条给同一个值。
-    事件名（event）只对入选帖有意义，中间档和被排除的帖子靠 thread 归组。
+
+def group_meta_of(meta: dict, kind: str, name: str) -> dict:
+    """按组名找 groups 里的总结；kind 写错也能找到（优先同 kind）。"""
+    key = norm_name(name)
+    for k in (kind, "topic", "event", "thread"):
+        m = meta.get((k, key))
+        if m:
+            return m
+    return {}
+
+
+def build_group_block(kind: str, name: str, cards: list[dict], meta: dict) -> dict:
+    """一个观点组：一张卡，先整体总结，再按作者列各方观点。
+
+    组内同一作者发了多条时，先合成观点串，再作为该作者的一行。
+    只剩一个作者时退化成观点串卡，不硬套「观点组」外壳。
+    """
+    by_author: dict[str, list] = {}
+    order: list[str] = []
+    for c in cards:
+        h = (c.get("author") or {}).get("handle") or ""
+        if h not in by_author:
+            by_author[h] = []
+            order.append(h)
+        by_author[h].append(c)
+    views = [merge_author_group(by_author[h]) for h in order]
+    views.sort(key=lambda v: v.get("created_at") or "")
+
+    m = group_meta_of(meta, kind, name)
+    terms = collect_terms(cards, m.get("terms"))
+    overview = m.get("summary") or auto_overview(cards)
+    ids: list[str] = []
+    for c in cards:
+        ids.extend(c.get("tweet_ids") or [c["tweet_id"]])
+    best = max(cards, key=lambda c: (TIER_RANK.get(c.get("tier") or "", 0),
+                                     bool((c.get("summary") or "").strip()),
+                                     c.get("created_at") or ""))
+
+    if len(views) == 1:
+        cl = dict(views[0])
+        cl["kind"] = "cluster" if len(cards) > 1 else "post"
+        cl["overview"] = overview
+        cl["terms"] = terms
+        cl["tweet_ids"] = ids
+        cl["count"] = len(ids)
+        return cl
+
+    first, latest = cards[0], cards[-1]
+    dts = [d for d in (local_dt(c.get("created_at") or "") for c in cards) if d]
+    multi_day = len({d.date() for d in dts}) > 1
+
+    def stamp(iso: str) -> str:
+        dt = local_dt(iso or "")
+        return dt.strftime("%m-%d %H:%M" if multi_day else "%H:%M") if dt else ""
+
+    reasons = {(c.get("exclude_reason") or "").strip() for c in cards}
+    return {
+        "kind": "group",
+        "group_kind": kind,
+        "title": m.get("name") or name,
+        "overview": overview,
+        "terms": terms,
+        "views": views,
+        "tweet_ids": ids,
+        "count": len(ids),
+        "n_authors": len(views),
+        "tier": best.get("tier"),
+        "tier_label": best.get("tier_label"),
+        "category": best.get("category") or "其他",
+        "relevance": "high" if any(c.get("relevance") == "high" for c in cards) else "",
+        "why": next((c.get("why") for c in cards if c.get("why")), ""),
+        "exclude_reason": next(iter(reasons)) if len(reasons) == 1 else "",
+        "area": best.get("area") or "all",
+        "created_at": latest.get("created_at") or "",
+        "time_range": range_label(first.get("created_at") or "", latest.get("created_at") or ""),
+        "time_local": stamp(latest.get("created_at") or ""),
+    }
+
+
+def card_group_key(c: dict) -> tuple:
+    """一张卡落在哪个展示组：topic 优先，其次 event，再按同作者 thread，最后单条。"""
+    topic = norm_name(c.get("topic"))
+    ev = norm_name(c.get("event"))
+    thr = norm_name(c.get("thread"))
+    if topic:
+        return ("topic", topic)
+    if ev:
+        return ("event", ev)
+    if thr:
+        return ("thread", (c.get("author") or {}).get("handle") or "", thr)
+    return ("single", c["tweet_id"])
+
+
+def group_blocks(cards: list[dict], meta: dict) -> list[dict]:
+    """把一批卡聚合成展示块。
+
+    层级是「观点 → 作者 → 帖子」：先按观点组（topic / 兼容 event）归组，
+    组内再按作者聚合；没有观点组时，才按「同作者 + 同 thread」合成观点串。
+
+    是否同一件事由判断那一步写同一个 topic 名决定，脚本不猜语义。
+    没有 topic 也没有 thread 的帖子各自成卡，不会被合并。
     """
     buckets: dict[tuple, list] = {}
     order: list = []
     for c in cards:
-        key = ((c.get("author") or {}).get("handle") or "",
-               c.get("thread") or c.get("event") or "")
-        if not key[1]:
-            order.append(c)
-            continue
+        key = card_group_key(c)
         if key not in buckets:
             buckets[key] = []
             order.append(key)
         buckets[key].append(c)
+
     out: list[dict] = []
-    for o in order:
-        if isinstance(o, dict):
-            out.append(o)
+    for key in order:
+        group = buckets[key]
+        if key[0] in ("topic", "event"):
+            name = group[0].get("topic") or group[0].get("event") or ""
+            out.append(build_group_block(key[0], name, group, meta))
+        elif key[0] == "thread":
+            block = merge_author_group(group)
+            if block.get("kind") == "cluster":
+                m = group_meta_of(meta, "thread", block.get("thread") or "")
+                block = dict(block)
+                block["overview"] = m.get("summary") or auto_overview(group)
+                block["terms"] = collect_terms(group, m.get("terms"))
+            out.append(block)
         else:
-            group = buckets[o]
-            out.append(merge_group(group) if len(group) > 1 else group[0])
+            out.append(group[0])
     return out
 
 
+def block_posts(block: dict) -> int:
+    """一个展示块代表几条帖子。"""
+    return len(block.get("tweet_ids") or ([block["tweet_id"]] if block.get("tweet_id") else []))
+
+
+def make_source_entry(post: dict, translation: str, is_root: bool) -> dict:
+    """内容项里的一条来源帖子（根帖或关联帖）的展示信息。"""
+    text = (post.get("text_full") or post.get("text") or "").strip()
+    body = translation.strip() or text
+    return {
+        "tweet_id": post["tweet_id"],
+        "url": post.get("url") or "",
+        "author": post.get("author") or {},
+        "created_at": post.get("created_at") or "",
+        "time_local": local_time(post.get("created_at")),
+        "text": text,
+        "body": body,
+        "is_root": is_root,
+        "type": post.get("type") or "original",
+        "target_id": post.get("target_id") or "",
+        "script": post.get("script") or "other",
+    }
+
+
+def build_source_tree(item: dict, posts: dict) -> dict:
+    """从 target_id 重建一个内容项的来源树（多根森林）。
+
+    纯数据结构，不做渲染。返回：
+      {"roots": [根 tweet_id...], "children": {父 id: [子 id...]}, "order": {id: 序号}}
+    - 顶层节点 = root_post_ids（保持声明顺序）优先，其余「无同项父帖」的帖子按 post_ids 顺序补齐。
+    - 父子关系完全由每帖 target_id 决定（target_id 指向同一内容项内另一帖时为父子），
+      不按输入顺序装饰、不把关联帖堆在同一层。
+    - 鲁棒性：每帖最多一个父；target_id 缺失 / 指向项外目标时该帖成为可见根（分支节点）；
+      环按「环内最小 id」锚定并断环，绝不无限递归；异常帖一律可见、不丢。
+    - 兄弟顺序：先按 created_at 升序，再按 post_ids 顺序作稳定 tie-breaker。
+    """
+    root_ids = [r for r in (item.get("root_post_ids") or []) if r in posts]
+    post_ids = [p for p in (item.get("post_ids") or []) if p in posts]
+    id_set = set(post_ids)
+    order = {pid: i for i, pid in enumerate(post_ids)}
+
+    def target_of(pid: str) -> str | None:
+        t = (posts[pid].get("target_id") or "")
+        return t if (t in id_set and t != pid) else None
+
+    parent = {pid: target_of(pid) for pid in post_ids}
+
+    # 断环：沿 target_id 链走，环内最小 id 为锚，去掉指向锚的入边。
+    visited: set[str] = set()
+    anchors: set[str] = set()
+    for start in post_ids:
+        if start in visited:
+            continue
+        path: list[str] = []
+        pos: dict[str, int] = {}
+        cur = start
+        while True:
+            if cur in visited:
+                break
+            if cur in pos:
+                anchors.add(min(path[pos[cur]:]))
+                break
+            p = parent.get(cur)
+            if p is None:
+                break
+            pos[cur] = len(path)
+            path.append(cur)
+            cur = p
+        visited.update(path)
+    for a in anchors:
+        parent[a] = None
+
+    children: dict[str, list[str]] = {}
+    for pid in post_ids:
+        p = parent.get(pid)
+        if p is not None:
+            children.setdefault(p, []).append(pid)
+
+    def sort_key(pid: str):
+        return ((posts[pid].get("created_at") or ""), order.get(pid, 0))
+
+    for p in children:
+        children[p].sort(key=sort_key)
+
+    declared = [r for r in root_ids if parent.get(r) is None]
+    declared_set = set(declared)
+    extra = [n for n in post_ids if parent.get(n) is None and n not in declared_set]
+    return {"roots": declared + extra, "children": children, "order": order}
+
+
+def translations_by_id(item: dict) -> dict:
+    return {entry["tweet_id"]: entry["text"] for entry in item.get("translations", [])}
+
+
+def make_content_card(item: dict, posts: dict, area: str) -> dict | None:
+    """新结构：一个内容项 → 一张内容卡，卡片下挂全部来源帖子。"""
+    selected = bool(item.get("selected"))
+    tier = item.get("tier") if selected else ("maybe" if item.get("tier") == "maybe" else None)
+    post_ids = [p for p in (item.get("post_ids") or []) if p in posts]
+    if not post_ids:
+        return None
+    root_ids = set(item.get("root_post_ids") or [])
+    translations = translations_by_id(item)
+    sources = []
+    for pid in post_ids:
+        sources.append(make_source_entry(posts[pid], (translations.get(pid) or ""),
+                                         pid in root_ids))
+    first = sources[0]
+    return {
+        "kind": "content",
+        "content_id": item.get("content_id") or "",
+        "tweet_id": first["tweet_id"],
+        "tweet_ids": [s["tweet_id"] for s in sources],
+        "area": area,
+        "author": first["author"],
+        "created_at": first["created_at"],
+        "selected": selected,
+        "tier": tier,
+        "tier_label": TIER_LABEL.get(tier or "", ""),
+        "category": item.get("category") or "其他",
+        "title": (item.get("title") or item.get("topic") or "").strip(),
+        "summary": (item.get("summary") or "").strip(),
+        "why": item.get("why") or "",
+        "exclude_reason": item.get("reason") or "",
+        "relevance": item.get("relevance") or "",
+        "terms": [t for t in (item.get("terms") or [])
+                  if isinstance(t, dict) and (t.get("term") or "").strip()],
+        "sources": sources,
+        "source_by_id": {s["tweet_id"]: s for s in sources},
+        "source_tree": build_source_tree(item, posts),
+    }
+
+
+def content_groups(digest: dict) -> tuple[dict[str, str], dict[str, dict]]:
+    """新结构 groups：返回 (content_id → group_id, group_id → group 信息)。"""
+    item_to_group: dict[str, str] = {}
+    group_by_id: dict[str, dict] = {}
+    for g in digest.get("groups") or []:
+        if not isinstance(g, dict):
+            continue
+        gid = (g.get("group_id") or "").strip()
+        if not gid:
+            continue
+        group_by_id[gid] = g
+        for cid in (g.get("item_ids") or []):
+            cid = (cid or "").strip()
+            if cid and cid not in item_to_group:
+                item_to_group[cid] = gid
+    return item_to_group, group_by_id
+
+
+def build_content_group_block(group: dict, cards: list[dict]) -> dict:
+    """新结构：一个主题组 → 一张组卡，内含组总结 + 组内内容卡。"""
+    best = max(cards, key=lambda c: (TIER_RANK.get(c.get("tier") or "", 0),
+                                     bool((c.get("summary") or "").strip()),
+                                     c.get("created_at") or ""))
+    ids = [tid for c in cards for tid in (c.get("tweet_ids") or [])]
+    return {
+        "kind": "content_group",
+        "group_id": group.get("group_id") or "",
+        "title": (group.get("name") or "").strip(),
+        "overview": (group.get("summary") or "").strip(),
+        "terms": [t for t in (group.get("terms") or [])
+                  if isinstance(t, dict) and (t.get("term") or "").strip()],
+        "cards": cards,
+        "tweet_ids": ids,
+        "count": len(cards),
+        "tier": best.get("tier"),
+        "tier_label": best.get("tier_label"),
+        "category": best.get("category") or "其他",
+        "relevance": "high" if any(c.get("relevance") == "high" for c in cards) else "",
+        "area": best.get("area") or "all",
+        "created_at": best.get("created_at") or "",
+    }
+
+
+def _ckey(c: dict) -> str:
+    """内容卡唯一键：content_id 优先，tweet_id 兜底。"""
+    return c.get("content_id") or c.get("tweet_id") or ""
+
+
+def build_view_content(structured: dict, digest: dict) -> dict:
+    """新「内容包」结构的视图构建：一个内容项一张卡，组内聚合，兼容旧视图语义。
+
+    可见性规则：只要主题组值得展示，组内内容都不因筛选档位被隐藏——正向视图
+    （感兴趣/必看/全部/可能有价值）命中某组时整组进入，组内每个内容项保留自己的档位，
+    不为显示而升档；组内落选项用紧凑「已排除」+ 原因呈现。「已排除」视图保持原口径，
+    只展示落选成员，不把已入选内容混进来。
+    """
+    posts = {p["tweet_id"]: p for p in structured.get("posts") or []}
+    items = [i for i in (digest.get("items") or []) if isinstance(i, dict)]
+    cards = []
+    for it in items:
+        c = make_content_card(it, posts, "all")
+        if c:
+            cards.append(c)
+
+    item_to_group, group_by_id = content_groups(digest)
+
+    def is_sel(c): return bool(c.get("selected"))
+    def is_maybe(c): return not c.get("selected") and c.get("tier") == "maybe"
+    def is_must(c): return bool(c.get("selected")) and c.get("tier") == "must"
+    def is_mine(c): return c.get("relevance") == "high"
+    def is_excluded(c): return not c.get("selected") and c.get("tier") != "maybe"
+
+    selected = [c for c in cards if is_sel(c)]
+    maybe = [c for c in cards if is_maybe(c)]
+    excluded = [c for c in cards if is_excluded(c)]
+    must = [c for c in selected if is_must(c)]
+    mine = [c for c in cards if is_mine(c)]
+
+    # 预分桶：组（有 group 归属）与单卡（无组），供整组展开复用
+    buckets: dict[tuple, list] = {}
+    order: list = []
+    for c in cards:
+        gid = item_to_group.get(_ckey(c))
+        key = ("group", gid) if (gid and gid in group_by_id) else ("single", _ckey(c))
+        if key not in buckets:
+            buckets[key] = []
+            order.append(key)
+        buckets[key].append(c)
+
+    def make_blocks(cards_: list[dict]) -> list[dict]:
+        grouped: dict[str, list] = {}
+        singles: list[dict] = []
+        for c in cards_:
+            gid = item_to_group.get(_ckey(c))
+            if gid and gid in group_by_id:
+                grouped.setdefault(gid, []).append(c)
+            else:
+                singles.append(c)
+        blocks = [build_content_group_block(group_by_id[gid], gcards)
+                  for gid, gcards in grouped.items()]
+        blocks.extend(singles)
+        return blocks
+
+    def expand(hit) -> list[dict]:
+        """正向视图整组展开：组内任一成员命中，整组（含 mixed 档位成员）一起进该视图；
+        无组的单卡按自身命中。"""
+        keep: set[str] = set()
+        for key in order:
+            members = buckets[key]
+            if key[0] == "group":
+                if any(hit(c) for c in members):
+                    keep.update(_ckey(c) for c in members)
+            else:
+                keep.update(_ckey(c) for c in members if hit(c))
+        return [c for c in cards if _ckey(c) in keep]
+
+    all_blocks = make_blocks(expand(is_sel))
+    groups_by_cat: dict[str, list] = {}
+    for b in all_blocks:
+        groups_by_cat.setdefault(b.get("category") or "其他", []).append(b)
+    ordered = [(c, groups_by_cat.pop(c)) for c in CATEGORY_ORDER if c in groups_by_cat]
+    ordered += sorted(groups_by_cat.items(), key=lambda kv: -len(kv[1]))
+
+    # 翻译统计：按内容项来源帖子算（非中文的才计「需要翻译」）
+    need_tr = 0
+    translated = 0
+    for it in items:
+        if not it.get("selected"):
+            continue
+        tr = translations_by_id(it)
+        for pid in (it.get("post_ids") or []):
+            post = posts.get(pid)
+            if not post or post.get("script") == "zh-hans" or post.get("type") == "retweet":
+                continue
+            need_tr += 1
+            if (tr.get(pid) or "").strip():
+                translated += 1
+
+    s = structured.get("stats") or {}
+    return {
+        "date": structured["date"],
+        "window": structured.get("window") or {},
+        "generated_at": common.now_iso(),
+        "mode": "content",
+        "stats": {
+            "scanned": s.get("unique", 0),
+            "content_items": len(cards),
+            "selected": len(selected),
+            "must": len(must),
+            "maybe": len(maybe),
+            "mine": len(mine),
+            "excluded": len(excluded),
+            "need_translation": need_tr,
+            "translated": translated,
+        },
+        "views": {
+            "must": make_blocks(expand(is_must)),
+            "all": [{"category": c, "items": bl} for c, bl in ordered],
+            "maybe": make_blocks(expand(is_maybe)),
+            "mine": make_blocks(expand(is_mine)),
+            # 已排除保持原口径：只展示组内的 excluded 成员，不把已入选内容混进来
+            "excluded": make_blocks(excluded),
+        },
+        "brief": (digest.get("brief") or "").strip(),
+    }
+
+
 def build_view(structured: dict, digest: dict) -> dict:
+    if common.is_content_digest(digest):
+        return build_view_content(structured, digest)
     posts = {p["tweet_id"]: p for p in structured.get("posts") or []}
     items = [i for i in digest.get("items") or [] if i.get("tweet_id") in posts]
     selected = [i for i in items if i.get("selected")]
@@ -586,9 +1101,42 @@ def build_view(structured: dict, digest: dict) -> dict:
     must = [i for i in selected if i.get("tier") == "must"]
     mine = [i for i in items if i.get("relevance") == "high"]
 
+    meta = group_meta(digest.get("groups"))
+    base_cards = [make_card(posts[i["tweet_id"]], i, "all") for i in items]
+
+    def expand(hit) -> list[dict]:
+        """视图归属：topic/event 组内任意一条命中，整组一起进该视图。
+
+        这样同一观点在「必看」「感兴趣」里都是完整的一组，不会被各视图自己的
+        成员子集拆散；组内不属于本视图的成员仍保留自己的 tier 标记。
+        thread / 单条不是跨观点的组，只放命中该视图的成员。
+        """
+        buckets: dict[tuple, list] = {}
+        order: list = []
+        for c in base_cards:
+            key = card_group_key(c)
+            if key not in buckets:
+                buckets[key] = []
+                order.append(key)
+            buckets[key].append(c)
+        keep: set[str] = set()
+        for key in order:
+            group = buckets[key]
+            if key[0] in ("topic", "event"):
+                if any(hit(c) for c in group):
+                    keep.update(c["tweet_id"] for c in group)
+            else:
+                keep.update(c["tweet_id"] for c in group if hit(c))
+        return [i for i in items if i["tweet_id"] in keep]
+
+    def blocks(items_: list[dict], area: str) -> list[dict]:
+        return group_blocks(
+            [make_card(posts[i["tweet_id"]], i, area) for i in items_], meta)
+
+    # 先跨分类聚合，再按块所属分类分组：同一事件只出现一次，归到信息量最大的那条的分类
     groups: dict[str, list] = {}
-    for i in selected:
-        groups.setdefault(i.get("category") or "其他", []).append(make_card(posts[i["tweet_id"]], i, "all"))
+    for b in blocks(expand(lambda c: c.get("selected")), "all"):
+        groups.setdefault(b.get("category") or "其他", []).append(b)
     ordered = [(c, groups.pop(c)) for c in CATEGORY_ORDER if c in groups]
     ordered += sorted(groups.items(), key=lambda kv: -len(kv[1]))
 
@@ -602,9 +1150,9 @@ def build_view(structured: dict, digest: dict) -> dict:
         "stats": {
             "scanned": s.get("unique", 0),
             "raw_entries": s.get("raw_entries", 0),
-            "candidates": s.get("candidates", 0),
-            "retweets": s.get("retweets", 0),
-            "replies": s.get("replies", 0),
+            "candidates": s.get("candidates"),
+            "retweets": s.get("retweets"),
+            "replies": s.get("replies"),
             "selected": len(selected),
             "must": len(must),
             "maybe": len(maybe),
@@ -614,13 +1162,16 @@ def build_view(structured: dict, digest: dict) -> dict:
             "translated": translated,
         },
         "views": {
-            "must": merge_clusters([make_card(posts[i["tweet_id"]], i, "must") for i in must]),
-            "all": [{"category": c, "items": merge_clusters(cards)} for c, cards in ordered],
-            "maybe": merge_clusters([make_card(posts[i["tweet_id"]], i, "maybe") for i in maybe]),
-            "mine": merge_clusters([make_card(posts[i["tweet_id"]], i, "mine") for i in mine]),
-            "excluded": merge_clusters([make_card(posts[i["tweet_id"]], i, "excluded")
-                                        for i in excluded]),
+            "must": blocks(expand(lambda c: c.get("selected") and c.get("tier") == "must"), "must"),
+            "all": [{"category": c, "items": bl} for c, bl in ordered],
+            "maybe": blocks(expand(lambda c: not c.get("selected") and c.get("tier") == "maybe"),
+                            "maybe"),
+            "mine": blocks(expand(lambda c: c.get("relevance") == "high"), "mine"),
+            # 已排除保持原口径：只展示组内的 excluded 成员，不把已入选内容混进来
+            "excluded": blocks(excluded, "excluded"),
         },
+        # 当天导读：AI 在 digest 顶层写 brief；没有时页面回退显示统计
+        "brief": (digest.get("brief") or "").strip(),
     }
 
 
@@ -634,49 +1185,41 @@ def avatar_html(author: dict) -> str:
     return f'<span class="avatar-wrap">{img}<span class="fallback">{initial}</span></span>'
 
 
-def vote_box(card: dict, excluded: bool = False) -> str:
-    """★↑↓。簇卡一组按钮同时作用于组内所有帖子，所以带 data-ids。"""
-    ids = card.get("tweet_ids") or [card["tweet_id"]]
-    ids_attr = (f' data-ids="{esc(",".join(ids))}"' if len(ids) > 1 else "")
-    ai_attr = ' data-ai="1"' if card.get("relevance") == "high" else ""
-    return (
-        f'<div class="vote" data-id="{esc(ids[0])}"{ids_attr}'
-        f' data-area="{esc(card.get("area") or "all")}"{ai_attr}>'
-        f'<button class="star" title="感兴趣 / 不感兴趣（点一下切换）">★</button>'
-        f'<button class="up" title="{"漏选了，应该看" if excluded else "值得看"}">↑</button>'
-        f'<button class="down" title="不值得看">↓</button>'
-        f'</div>'
-    )
+def terms_html(terms: list[dict] | None) -> str:
+    """名词解释：默认折叠，点开才展开，避免一长串占满屏幕。"""
+    items = [t for t in (terms or []) if t.get("term")]
+    if not items:
+        return ""
+    rows = "".join(
+        f'<p><b>{esc(t.get("term"))}</b> {esc(t.get("explain"))}</p>' for t in items)
+    return (f'<details class="terms"><summary>名词解释 · {len(items)} 个</summary>'
+            f'<div class="terms-body">{rows}</div></details>')
 
 
-def reasons_box(ids: list[str]) -> str:
-    ids_attr = (f' data-ids="{esc(",".join(ids))}"' if len(ids) > 1 else "")
-    return (f'<div class="reasons" data-id="{esc(ids[0])}"{ids_attr}>'
-            + "".join(f'<button data-r="{r}">{r}</button>' for r in DOWN_REASONS)
-            + "</div>")
+def member_tag(v: dict) -> str:
+    """组内成员自己的状态：保留各自的 tier 徽标；没入选的标「未入选」。
+
+    视图只决定整组是否出现，组内每个成员仍显示它自己的判断，
+    避免「必看」视图里的观察/可能有价值成员看起来像本视图的入选条目。
+    """
+    if v.get("tier"):
+        return (f'<span class="tag tier-{esc(v["tier"])}">'
+                f'{esc(v.get("tier_label"))}</span>')
+    if v.get("selected") is False:
+        return '<span class="tag">未入选</span>'
+    return ""
 
 
-def cluster_html(cl: dict, *, excluded: bool = False) -> str:
-    """同一作者表达同一个意思的几条：一张卡 + 观点时间线，每条原文可展开。"""
-    author = cl.get("author") or {}
-    ids = cl["tweet_ids"]
-    tier = cl.get("tier")
-    tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(cl.get("tier_label"))}</span>'
-                 if tier else "")
-    event = cl.get("event") or ""
-    event_html = f'<span class="tag event">{esc(event)}</span>' if event else ""
-    thread_html = ('<span class="tag thread">同一个观点</span>'
-                   if cl.get("count", 1) > 1 else "")
-    cat = cl.get("category") or ""
-    cat_html = (f'<span class="tag">{esc(cat)}</span>'
-                if cat and cat != "其他" and not excluded else "")
-    mine_html = '<span class="tag mine">★ 命中兴趣</span>' if cl.get("relevance") == "high" else ""
+def thread_rows_html(cl: dict) -> str:
+    """观点串的时间线行：时间 + 一句话 + 原帖 + 可展开原文。"""
+    mixed = bool(cl.get("mixed_tiers"))
     rows = []
     for i, e in enumerate(cl["entries"]):
         body = (e.get("body") or "").strip()
         text = (e.get("summary") or "").strip() or one_line(body, 120)
         # 最新一条通常是作者最后下的结论，加粗做扫读锚点
         lead_cls = " lead" if i == len(cl["entries"]) - 1 else ""
+        badge = (member_tag(e) + " ") if mixed else ""
         more = ""
         if body and body != text:
             more = (f'<details class="more"><summary>原文 · {len(body)} 字</summary>'
@@ -688,42 +1231,290 @@ def cluster_html(cl: dict, *, excluded: bool = False) -> str:
             for j, u in enumerate(urls))
         rows.append(
             f'<li><span class="t">{esc(e["time"])}</span>'
-            f'<span class="line{lead_cls}">{esc(text)}</span> {links}'
+            f'<span class="line{lead_cls}">{esc(text)}</span> {badge}{links}'
             f'{more}</li>')
-    rows_html = "".join(rows)
+    return "".join(rows)
+
+
+def cluster_html(cl: dict, *, excluded: bool = False, show_event: bool = True) -> str:
+    """同一观点下、同一作者的几条：整体总结 + 观点时间线，每条原文可展开。
+
+    有观点组名时，组名是卡片标题（观点在最上层），作者降为下一行；
+    没有组名时退回作者标题。
+    """
+    author = cl.get("author") or {}
+    ids = cl["tweet_ids"]
+    tier = cl.get("tier")
+    tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(cl.get("tier_label"))}</span>'
+                 if tier else "")
+    topic = cl.get("topic") or cl.get("event") or ""
+    cat = cl.get("category") or ""
+    cat_html = (f'<span class="tag">{esc(cat)}</span>'
+                if cat and cat != "其他" and not excluded else "")
+    mine_html = '<span class="tag mine">★ 命中兴趣</span>' if cl.get("relevance") == "high" else ""
+    overview = (f'<p class="esummary">{esc(cl["overview"])}</p>'
+                if cl.get("overview") else "")
+    why = f'<p class="why">{esc(cl["why"])}</p>' if cl.get("why") else ""
     # 已排除：只有整组原因一致时才在组卡上写一次，避免把单条的原因安给整组
     xreason = (f'<p class="xreason">{esc(cl["exclude_reason"])}</p>'
                if excluded and cl.get("exclude_reason") else "")
+    if topic and show_event:
+        head = (f'<div class="card-head">'
+                f'<span class="tag event">同一个观点</span>'
+                f'<span class="author">{esc(topic)}</span>'
+                f'<span class="range">{esc(cl["time_range"])} · {cl["count"]} 条</span>'
+                f'</div>'
+                f'<div class="eview-head">{avatar_html(author)}'
+                f'<span class="name">{esc(author.get("name"))}</span>'
+                f'<span class="handle">@{esc(author.get("handle"))}</span></div>')
+        extra_tag = ""
+    else:
+        head = (f'<div class="card-head">'
+                f'{avatar_html(author)}'
+                f'<span class="author">{esc(author.get("name"))}</span>'
+                f'<span class="handle">@{esc(author.get("handle"))}</span>'
+                f'<span class="range">{esc(cl["time_range"])} · {cl["count"]} 条</span>'
+                f'</div>')
+        extra_tag = ('<span class="tag thread">同一个观点</span>'
+                     if cl.get("count", 1) > 1 else "")
     return (
         f'<article class="card cluster{" excluded" if excluded else ""}" data-id="{esc(ids[0])}">'
-        f'<div class="card-head">'
-        f'{avatar_html(author)}'
-        f'<span class="author">{esc(author.get("name"))}</span>'
-        f'<span class="handle">@{esc(author.get("handle"))}</span>'
-        f'<span class="range">{esc(cl["time_range"])} · {cl["count"]} 条</span>'
-        f'</div>'
-        f'<ul class="thread">{rows_html}</ul>'
-        f'{xreason}'
-        f'<div class="tags">{tier_html}{mine_html}{thread_html}{event_html}{cat_html}'
-        f'{vote_box(cl, excluded)}</div>{reasons_box(ids)}</article>'
+        f'{head}'
+        f'{overview}{terms_html(cl.get("terms"))}'
+        f'<ul class="thread">{thread_rows_html(cl)}</ul>'
+        f'{why}{xreason}'
+        f'<div class="tags">{tier_html}{mine_html}{extra_tag}{cat_html}'
+        f'</div></article>'
     )
 
 
-def card_html(card: dict, *, excluded: bool = False) -> str:
+def eview_html(v: dict) -> str:
+    """观点组里一位作者的说法：单条就一行，多条就是观点串时间线。"""
+    author = v.get("author") or {}
+    if v.get("kind") == "cluster":
+        meta = f'{v.get("time_range") or ""} · {v.get("count")} 条'
+        inner = f'<ul class="thread">{thread_rows_html(v)}</ul>'
+    else:
+        meta = v.get("time_local") or ""
+        text = (v.get("summary") or "").strip()
+        body = (v.get("body") or "").strip()
+        inner = ""
+        if text or body:
+            inner += f'<p class="eview-line">{esc(text or body)}</p>'
+        if text and body and body != text:
+            inner += (f'<details class="more"><summary>展开原文 · {len(body)} 字</summary>'
+                      f'<div class="full">{esc(body)}</div></details>')
+        if v.get("url"):
+            inner += (f'<a class="src" href="{esc(v["url"])}" target="_blank" '
+                      f'rel="noopener">原帖 ↗</a>')
+    return (f'<div class="eview"><div class="eview-head">{avatar_html(author)}'
+            f'<span class="name">{esc(author.get("name"))}</span>'
+            f'<span class="handle">@{esc(author.get("handle"))}</span>'
+            f'{member_tag(v)}'
+            f'<span class="range">{esc(meta)}</span></div>{inner}</div>')
+
+
+def group_html(block: dict, *, excluded: bool = False) -> str:
+    """一个观点组、多位作者：一张卡。先整体总结，再按作者列各方观点。"""
+    ids = block["tweet_ids"]
+    tier = block.get("tier")
+    tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(block.get("tier_label"))}</span>'
+                 if tier else "")
+    cat = block.get("category") or ""
+    cat_html = (f'<span class="tag">{esc(cat)}</span>'
+                if cat and cat != "其他" and not excluded else "")
+    mine_html = '<span class="tag mine">★ 命中兴趣</span>' if block.get("relevance") == "high" else ""
+    views = "".join(eview_html(v) for v in block["views"])
+    why = f'<p class="why">{esc(block["why"])}</p>' if block.get("why") else ""
+    xreason = f'<p class="xreason">{esc(block["exclude_reason"])}</p>' if excluded else ""
+    return (
+        f'<article class="card event-card{" excluded" if excluded else ""}" '
+        f'data-id="{esc(ids[0])}">'
+        f'<div class="card-head">'
+        f'<span class="tag event">同一个观点</span>'
+        f'<span class="author">{esc(block["title"])}</span>'
+        f'<span class="range">{block["n_authors"]} 位作者 · {block["count"]} 条</span>'
+        f'</div>'
+        f'<p class="esummary">{esc(block["overview"])}</p>'
+        f'{terms_html(block.get("terms"))}'
+        f'{views}{why}{xreason}'
+        f'<div class="tags">{tier_html}{mine_html}{cat_html}'
+        f'</div></article>'
+    )
+
+
+def source_label(s: dict, depth: int) -> str:
+    """来源帖标签：顶层是根帖；下层按 type 分「引用 / 转推 / 关联」。"""
+    if depth == 0:
+        return "根帖"
+    t = s.get("type") or ""
+    if t == "quote":
+        return "引用"
+    if t == "retweet":
+        return "转推"
+    return "关联"
+
+
+def source_body_html(s: dict, depth: int) -> str:
+    """一条来源帖子的正文块：作者 + 时间 + 标签 + 原文/译文 + 链接（树与扁平共用）。"""
+    author = s.get("author") or {}
+    body = (s.get("body") or "").strip()
+    if len(body) <= SHORT_POST_MAX:
+        inner = f'<p class="eview-line">{esc(body)}</p>'
+    else:
+        inner = (f'<details class="more"><summary>原文 · {len(body)} 字</summary>'
+                 f'<div class="full">{esc(body)}</div></details>')
+    link = (f'<a class="src" href="{esc(s["url"])}" target="_blank" rel="noopener">查看帖子 ↗</a>'
+            if s.get("url") else "")
+    return (
+        f'<div class="eview-head">{avatar_html(author)}'
+        f'<span class="name">{esc(author.get("name"))}</span>'
+        f'<span class="handle">@{esc(author.get("handle"))}</span>'
+        f'<span class="tag">{esc(source_label(s, depth))}</span>'
+        f'<span class="range">{esc(s.get("time_local"))}</span></div>'
+        f'{inner}{link}'
+    )
+
+
+def source_tree_html(card: dict) -> str:
+    """把内容项的全部来源帖子渲染成 Reddit 风格关系树：多根并列、子帖递进缩进。"""
+    by_id = card.get("source_by_id") or {}
+    tree = card.get("source_tree") or {}
+    children = tree.get("children") or {}
+
+    def render_node(pid: str, depth: int) -> str:
+        s = by_id.get(pid)
+        if s is None:
+            return ""
+        body = f'<div class="src-node-body">{source_body_html(s, depth)}</div>'
+        kids = children.get(pid) or []
+        if kids:
+            inner = "".join(render_node(c, depth + 1) for c in kids)
+            return f'<div class="src-node">{body}<div class="src-kids">{inner}</div></div>'
+        return f'<div class="src-node">{body}</div>'
+
+    return (f'<div class="src-tree">'
+            + "".join(render_node(r, 0) for r in (tree.get("roots") or []))
+            + "</div>")
+
+
+def compact_sources_html(sources: list[dict]) -> str:
+    """紧凑来源：落选内容项作为组内上下文 / 排除视图展示时不铺正文，只给作者 + 标签 + 链接。"""
+    rows = []
+    for s in sources:
+        a = s.get("author") or {}
+        tag = ('<span class="tag">根帖</span>' if s.get("is_root")
+               else '<span class="tag">关联</span>')
+        link = (f'<a class="src" href="{esc(s["url"])}" target="_blank" rel="noopener">原帖 ↗</a>'
+                if s.get("url") else "")
+        rows.append(
+            f'<div class="source compact"><span class="name">{esc(a.get("name"))}</span>'
+            f'<span class="handle">@{esc(a.get("handle"))}</span>{tag}{link}</div>')
+    return "".join(rows)
+
+
+def sources_html(card: dict, *, excluded: bool = False) -> str:
+    """内容项的来源区：单条直接平铺，多条默认收起，summary 显示「来源帖子 · N 条」。
+
+    原生 <details> 可以嵌套（来源正文里的「原文」仍是内部 details.more，合法且互不干扰）。
+    入选/暂留铺关系树，落选（已排除）沿用紧凑策略，只包一层同样的折叠外壳。
+    """
+    n = len(card.get("tweet_ids") or [])
+    inner = (compact_sources_html(card.get("sources") or [])
+             if excluded else source_tree_html(card))
+    if n <= 1:
+        # 只有一条来源时折叠没有意义，直接展开显示
+        if not inner:
+            return ""
+        return f'<div class="sources sources-plain">{inner}</div>'
+    return (f'<details class="sources sources-fold"><summary>来源帖子 · {n} 条</summary>'
+            f'<div class="sources-fold-body">{inner}</div></details>')
+
+
+def content_html(card: dict, *, excluded: bool = False) -> str:
+    """新结构的内容卡：一个内容项 + 它归纳的全部来源帖子。"""
+    tier = card.get("tier")
+    tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(card.get("tier_label"))}</span>'
+                 if tier else "")
+    cat = card.get("category") or ""
+    cat_html = (f'<span class="tag">{esc(cat)}</span>'
+                if cat and cat != "其他" and not excluded else "")
+    mine_html = '<span class="tag mine">★ 命中兴趣</span>' if card.get("relevance") == "high" else ""
+    title = card.get("title") or ""
+    title_block = f'<h3 class="item-title">{esc(title)}</h3>' if title else ""
+    author = card.get("author") or {}
+    n = len(card.get("tweet_ids") or [])
+    summary = f'<p class="summary">{esc(card["summary"])}</p>' if card.get("summary") else ""
+    why = f'<p class="why">{esc(card["why"])}</p>' if card.get("why") else ""
+    xreason = (f'<p class="xreason">{esc(card["exclude_reason"])}</p>'
+               if excluded and card.get("exclude_reason") else "")
+    sources = sources_html(card, excluded=excluded)
+    head = (
+        f'<div class="card-head">'
+        f'<span class="tag event">内容项</span>'
+        f'{avatar_html(author)}'
+        f'<span class="author">{esc(author.get("name"))}</span>'
+        f'<span class="handle">@{esc(author.get("handle"))}</span>'
+        f'<span class="range">{n} 条来源</span>'
+        f'</div>')
+    return (
+        f'<article class="card content-card{" excluded" if excluded else ""}" '
+        f'data-id="{esc(card["tweet_id"])}">'
+        f'{title_block}{head}{summary}{why}'
+        f'{sources}'
+        f'{terms_html(card.get("terms"))}{xreason}'
+        f'<div class="tags">{tier_html}{mine_html}{cat_html}'
+        f'</div></article>'
+    )
+
+
+def content_group_html(block: dict, *, excluded: bool = False) -> str:
+    """新结构的主题组卡：组总结 + 组内多个内容项。
+
+    组是「主题/事件」的聚合容器，不是判断单元，所以档位判断都留给组内内容项，
+    组卡本身不重复放档位。组内每个内容项按自己的档位渲染：入选/暂留铺全文，
+    落选项用紧凑「已排除」+ 原因表示，不为显示而升档。
+    """
+    overview = (f'<p class="esummary">{esc(block["overview"])}</p>'
+                if block.get("overview") else "")
+    cards_html = "".join(
+        content_html(c, excluded=(not c.get("selected") and c.get("tier") != "maybe"))
+        for c in block["cards"])
+    return (
+        f'<article class="card event-card content-group{" excluded" if excluded else ""}" '
+        f'data-id="{esc(block["tweet_ids"][0])}">'
+        f'<div class="group-head">'
+        f'<span class="tag event">主题</span>'
+        f'<h3 class="group-title">{esc(block["title"])}</h3>'
+        f'<span class="group-meta">{block["count"]} 个内容项 · {len(block["tweet_ids"])} 条帖子</span>'
+        f'</div>'
+        f'{overview}{terms_html(block.get("terms"))}'
+        f'<div class="group-cards">{cards_html}</div>'
+        f'</article>'
+    )
+
+
+def card_html(card: dict, *, excluded: bool = False, show_event: bool = True) -> str:
+    if card.get("kind") == "group":
+        return group_html(card, excluded=excluded)
     if card.get("kind") == "cluster":
-        return cluster_html(card, excluded=excluded)
+        return cluster_html(card, excluded=excluded, show_event=show_event)
+    if card.get("kind") == "content_group":
+        return content_group_html(card, excluded=excluded)
+    if card.get("kind") == "content":
+        return content_html(card, excluded=excluded)
     author = card.get("author") or {}
     tid = esc(card["tweet_id"])
     tier = card.get("tier")
     tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(card.get("tier_label"))}</span>'
                  if tier else "")
-    event_html = (f'<span class="tag event">{esc(card["event"])}</span>'
-                  if card.get("event") else "")
+    topic = card.get("topic") or card.get("event") or ""
+    event_tag = (f'<span class="tag event">{esc(topic)}</span>'
+                 if topic and show_event else "")
     cat = card.get("category") or ""
     cat_html = (f'<span class="tag">{esc(cat)}</span>'
                 if cat and cat != "其他" and not excluded else "")
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if card.get("relevance") == "high" else ""
-    reasons_html = reasons_box([card["tweet_id"]])
     # 正文：有总结就折叠在总结下面；短帖没总结，直接铺开
     body_text = (card.get("body") or "").strip()
     body = ""
@@ -745,11 +1536,20 @@ def card_html(card: dict, *, excluded: bool = False) -> str:
         f'<span class="handle">@{esc(author.get("handle"))}</span>'
         f'<span class="time">{esc(card.get("time_local"))}</span>'
         f'</div>'
-        f'{summary_html}{body}{why}{xreason}'
-        f'<div class="tags">{tier_html}{mine_html}{event_html}{cat_html}'
+        f'{summary_html}{body}{terms_html(card.get("terms"))}{why}{xreason}'
+        f'<div class="tags">{tier_html}{mine_html}{event_tag}{cat_html}'
         f'<a class="src" href="{esc(card["url"])}" target="_blank" rel="noopener">原帖 ↗</a>'
-        f'{vote_box(card, excluded)}</div>{reasons_html}</article>'
+        f'</div></article>'
     )
+
+
+def brief_html(brief: str) -> str:
+    """导读条目 → 语义 ul/li；空导读返回空串。"""
+    items = brief_items(brief)
+    if not items:
+        return ""
+    lis = "".join(f"<li>{esc(it)}</li>" for it in items)
+    return f'<div class="brief"><ul class="brief-list">{lis}</ul></div>'
 
 
 def render_html(vm: dict) -> str:
@@ -770,23 +1570,20 @@ def render_html(vm: dict) -> str:
         f'<body data-date="{date}"><div class="wrap">',
         "<header>",
         f"<h1>{date} 值得看</h1>",
-        f'<div class="meta">扫描 {s["scanned"]} 条 · 候选 {s["candidates"]} 条'
-        f' · 入选 {s["selected"]} 条 · 可能有价值 {s["maybe"]} 条{tr_note}'
-        + (f' · {window_label(vm["window"])}（北京时间）' if vm.get("window") else "")
-        + "</div>",
+    ]
+    if vm.get("brief"):
+        parts.append(brief_html(vm["brief"]))
+    parts += [
         "</header>",
         '<div class="tabs">'
         f'<button class="on" data-view="mine">感兴趣 {s["mine"]}</button>'
-        f'<button data-view="must">必看 {len(must)}</button>'
+        f'<button data-view="must">必看 {s["must"]}</button>'
         f'<button data-view="all">全部 {s["selected"]}</button>'
         f'<button data-view="maybe">可能有价值 {s["maybe"]}</button>'
-        f'<button data-view="excluded">已排除 {len(excluded)}</button>'
+        f'<button data-view="excluded">已排除 {s["excluded"]}</button>'
         "</div>",
     ]
     parts.append('<section class="view on" data-view="mine">')
-    parts.append('<div class="foot">按 `judge.json` 里写的关注方向挑出来的——'
-                 '通用价值可能一般，但对你有用，不限入选/中间档。'
-                 '不感兴趣的，点卡片上的 ★，这条会挪到列表最下面。</div>')
     if vm["views"]["mine"]:
         parts.extend(card_html(c) for c in vm["views"]["mine"])
     else:
@@ -802,10 +1599,15 @@ def render_html(vm: dict) -> str:
     parts.append("</section>")
 
     parts.append('<section class="view" data-view="all">')
-    parts.append('<nav class="catnav on">')
+    parts.append('<button class="catfab" type="button" aria-label="分类导航">分类</button>')
+    parts.append('<div class="catmask" aria-hidden="true"></div>')
+    parts.append('<nav class="catnav on">'
+                 '<div class="catnav-head"><span>分类导航</span>'
+                 '<button class="catnav-x" type="button" aria-label="关闭">×</button></div>')
     for i, group in enumerate(groups):
+        n = sum(block_posts(b) for b in group["items"])
         parts.append(f'<button data-target="cat-{i}">{esc(group["category"])}'
-                     f'<span class="n">{len(group["items"])}</span></button>')
+                     f'<span class="n">{n}</span></button>')
     parts.append("</nav>")
     for i, group in enumerate(groups):
         parts.append(f'<h2 id="cat-{i}">{esc(group["category"])}</h2>')
@@ -813,8 +1615,7 @@ def render_html(vm: dict) -> str:
     parts.append("</section>")
 
     parts.append('<section class="view" data-view="maybe">')
-    parts.append('<div class="foot">判断时拿不准、或者信息有点意思但不够进日报的。'
-                 '觉得该升级就点 ↑。</div>')
+    parts.append('<div class="foot">判断时拿不准、或者信息有点意思但不够进日报的。</div>')
     if vm["views"]["maybe"]:
         parts.extend(card_html(c) for c in vm["views"]["maybe"])
     else:
@@ -822,58 +1623,126 @@ def render_html(vm: dict) -> str:
     parts.append("</section>")
 
     parts.append('<section class="view" data-view="excluded">')
-    parts.append('<div class="foot">没被选中的帖子和排除原因。'
-                 '觉得某条应该看，就点 ↑。</div>')
+    parts.append('<div class="foot">没被选中的帖子和排除原因。</div>')
     if excluded:
         parts.extend(card_html(c, excluded=True) for c in excluded)
     else:
         parts.append('<div class="foot">没有需要复查的条目。</div>')
     parts.append("</section>")
 
+    if vm.get("mode") == "content":
+        stats_line = (f'扫描 {s["scanned"]} 条 · 内容项 {s.get("content_items", 0)} 个'
+                      f' · 入选 {s["selected"]} 条 · 可能有价值 {s["maybe"]} 条{tr_note}'
+                      + (f' · {window_label(vm["window"])}（北京时间）' if vm.get("window") else ""))
+    else:
+        head = f'扫描 {s["scanned"]} 条'
+        if s.get("candidates") is not None:
+            head += f' · 候选 {s["candidates"]} 条'
+        stats_line = (head + f' · 入选 {s["selected"]} 条 · 可能有价值 {s["maybe"]} 条{tr_note}'
+                      + (f' · {window_label(vm["window"])}（北京时间）' if vm.get("window") else ""))
     parts.append(
-        '<div class="foot">反馈：★ 标我感不感兴趣（用来纠正 AI 的方向判断），'
-        '↑ / ↓ 标值不值得看，踩的时候顺手选个原因。不点就是中性。'
-        '「已排除」里点 ↑ 表示漏选了。</div></div>'
-        '<div class="bar"><span class="count">已标记 0 条</span>'
-        '<button class="copy">复制反馈码</button></div><div class="toast"></div>'
+        f'<div class="foot stats">{esc(stats_line)}</div></div>'
         f"<script>{HTML_SCRIPT}</script></body></html>"
     )
     return "".join(parts)
 
 
+def _md_card(c: dict, indent: str = "", show_event: bool = True,
+             show_why: bool = True) -> list[str]:
+    """Markdown 版卡片；事件块递归展开，每条保留各自的作者。"""
+    if c.get("kind") == "group":
+        out = [f'{indent}**同一个观点 · {c["title"]}**'
+               f'（{c["n_authors"]} 位作者 · {c["count"]} 条）']
+        if c.get("overview"):
+            out.append(f'{indent}> 整体总结：{c["overview"]}')
+        for t in c.get("terms") or []:
+            out.append(f'{indent}> {t["term"]}：{t["explain"]}')
+        for inner in c["views"]:
+            out += _md_card(inner, indent + "  ", show_event=False, show_why=False)
+        if c.get("why"):
+            out.append(f'{indent}为什么：{c["why"]}')
+        out.append("")
+        return out
+    if c.get("kind") == "content_group":
+        out = [f'{indent}**主题 · {c["title"]}**（{c["count"]} 个内容项）']
+        if c.get("overview"):
+            out.append(f'{indent}> 整体总结：{c["overview"]}')
+        for t in c.get("terms") or []:
+            out.append(f'{indent}> {t["term"]}：{t["explain"]}')
+        for inner in c["cards"]:
+            out += _md_card(inner, indent + "  ", show_event=False)
+        out.append("")
+        return out
+    if c.get("kind") == "content":
+        ctag = f'【{c["tier_label"]}】' if c.get("tier_label") else ""
+        title = c.get("title") or ""
+        head = f'**{title}** · ' if title else ""
+        out = [f'{indent}- {ctag}{head}{c.get("summary") or ""}']
+        for t in c.get("terms") or []:
+            out.append(f'{indent}  > {t["term"]}：{t["explain"]}')
+        for s in c.get("sources") or []:
+            mark = "根帖" if s.get("is_root") else "关联"
+            a = s.get("author") or {}
+            body = one_line(s.get("body") or "", 100)
+            out.append(f'{indent}  - [{mark}] {a.get("name")} @{a.get("handle")}'
+                       f' · {body} {s.get("url")}')
+        if c.get("why") and show_why:
+            out.append(f'{indent}  为什么：{c["why"]}')
+        out.append("")
+        return out
+    tag = f'【{c["tier_label"]}】' if c.get("tier_label") else ""
+    if c.get("kind") == "cluster":
+        topic = c.get("topic") or c.get("event") or ""
+        head = f'**{topic}** · ' if topic and show_event else ""
+        out = [f'{indent}- {tag}{head}{c.get("overview") or c["summary"]}']
+        for t in c.get("terms") or []:
+            out.append(f'{indent}  > {t["term"]}：{t["explain"]}')
+        for e in c["entries"]:
+            out.append(f'{indent}  - {e["time"]} {e["summary"]} {e["url"]}')
+        out.append(f'{indent}  {c["author"]["name"]} @{c["author"]["handle"]}'
+                   f' · 同一观点 {c["count"]} 条')
+        out.append("")
+        return out
+    text = c.get("summary") or (c.get("body") or "")[:80]
+    out = [f'{indent}- {tag}{text}']
+    for t in c.get("terms") or []:
+        out.append(f'{indent}  > {t["term"]}：{t["explain"]}')
+    topic = c.get("topic") or c.get("event") or ""
+    if topic and show_event:
+        out.append(f'{indent}  观点：{topic}')
+    if c.get("why") and show_why:
+        out.append(f'{indent}  为什么：{c["why"]}')
+    out.append(f'{indent}  {c["author"]["name"]} @{c["author"]["handle"]} · {c["url"]}')
+    return out
+
+
 def render_markdown(vm: dict) -> str:
     s = vm["stats"]
-    lines = [f'# {vm["date"]} 值得看', "",
-             f'扫描 {s["scanned"]} 条 · 候选 {s["candidates"]} 条 · 入选 {s["selected"]} 条', ""]
+    lines = [f'# {vm["date"]} 值得看', ""]
+    if vm.get("brief"):
+        lines += [f'- {it}' for it in brief_items(vm["brief"])]
+        lines.append("")
+    if vm.get("mode") == "content":
+        lines += [f'扫描 {s["scanned"]} 条 · 内容项 {s.get("content_items", 0)} 个 · 入选 {s["selected"]} 条', ""]
+    else:
+        head = f'扫描 {s["scanned"]} 条'
+        if s.get("candidates") is not None:
+            head += f' · 候选 {s["candidates"]} 条'
+        lines += [head + f' · 入选 {s["selected"]} 条', ""]
     for group in vm["views"]["all"]:
         lines.append(f'## {group["category"]}')
         for c in group["items"]:
-            tag = f'【{c["tier_label"]}】' if c.get("tier_label") else ""
-            if c.get("kind") == "cluster":
-                lines.append(f'- {tag}{c["summary"]}')
-                for e in c["entries"]:
-                    lines.append(f'  - {e["time"]} {e["summary"]} {e["url"]}')
-                if c.get("event"):
-                    lines.append(f'  事件：{c["event"]}')
-                lines.append(f'  {c["author"]["name"]} @{c["author"]["handle"]}'
-                             f' · 同一观点 {c["count"]} 条')
-                lines.append("")
-                continue
-            text = c.get("summary") or (c.get("body") or "")[:80]
-            lines.append(f'- {tag}{text}')
-            if c.get("event"):
-                lines.append(f'  事件：{c["event"]}')
-            if c.get("why"):
-                lines.append(f'  为什么：{c["why"]}')
-            lines.append(f'  {c["author"]["name"]} @{c["author"]["handle"]} · {c["url"]}')
+            lines += _md_card(c)
         lines.append("")
     return "\n".join(lines)
 
 
 def write(vm: dict, name: str) -> dict:
-    os.makedirs(common.OUT_DIR, exist_ok=True)
-    html_path = os.path.join(common.OUT_DIR, f"{name}.html")
-    md_path = os.path.join(common.OUT_DIR, f"{name}.md")
+    # 按日期分目录：out/<date>/<name>.html|md
+    day_dir = os.path.join(common.OUT_DIR, vm["date"])
+    os.makedirs(day_dir, exist_ok=True)
+    html_path = os.path.join(day_dir, f"{name}.html")
+    md_path = os.path.join(day_dir, f"{name}.md")
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(render_html(vm))
     with open(md_path, "w", encoding="utf-8") as f:
@@ -881,24 +1750,10 @@ def write(vm: dict, name: str) -> dict:
     return {"html": html_path, "md": md_path}
 
 
-def mark_reported(date: str, digest: dict) -> int:
-    state = common.read_state()
-    reported = state.setdefault("reported", {})
-    n = 0
-    for item in digest.get("items") or []:
-        if item.get("selected"):
-            reported[item["tweet_id"]] = date
-            n += 1
-    common.write_state(state)
-    return n
-
-
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default=common.today_cst())
     ap.add_argument("--out", default=None, help="输出文件名（不含扩展名），默认 <date>")
-    ap.add_argument("--no-mark-reported", action="store_true",
-                    help="不把入选帖子记入 state.reported（测试用）")
     args = ap.parse_args()
 
     structured = common.load_json(common.structured_path(args.date))
@@ -916,11 +1771,15 @@ def main() -> int:
         return 1
 
     paths = write(vm, args.out or args.date)
-    if not args.no_mark_reported:
-        n = mark_reported(args.date, digest)
-        print(f"已记入已报：{n} 条")
     s = vm["stats"]
-    print(f'扫描 {s["scanned"]} · 候选 {s["candidates"]} · 入选 {s["selected"]}（必看 {s["must"]}）')
+    if vm.get("mode") == "content":
+        summary = (f'扫描 {s["scanned"]} · 内容项 {s.get("content_items", 0)}'
+                   f' · 入选 {s["selected"]}（必看 {s["must"]}）')
+    elif s.get("candidates") is not None:
+        summary = f'扫描 {s["scanned"]} · 候选 {s["candidates"]} · 入选 {s["selected"]}（必看 {s["must"]}）'
+    else:
+        summary = f'扫描 {s["scanned"]} · 入选 {s["selected"]}（必看 {s["must"]}）'
+    print(summary)
     print(f'HTML: {paths["html"]}\nMD:   {paths["md"]}')
     return 0
 
