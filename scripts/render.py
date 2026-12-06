@@ -20,8 +20,11 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
-CATEGORY_ORDER = ["工作流与产品", "模型与能力", "研究与方法", "市场观察",
-                  "人事与组织", "安全", "基建与平台", "AI 官方速览", "其他"]
+CATEGORY_ORDER = ["模型与能力", "编码工具与技巧", "AI 工作流与自动化", "产品与行业动态",
+                  "研究与方法", "市场观察", "人事与组织", "安全", "基建与平台",
+                  "AI 官方速览", "其他"]
+# 历史 digest 里的旧分类：不在新枚举里，但重渲染时仍要显示、排在固定位置、不能丢内容
+LEGACY_CATEGORY_ORDER = ["工作流与产品"]
 TIER_LABEL = {"must": "必看", "watch": "观察", "maybe": "可能有价值"}
 NO_TEXT_LANGS = {"zxx", "art", "qst"}
 SHORT_POST_MAX = 90     # 短于这个字数就是「一眼能读完」，不给总结只放原文
@@ -70,6 +73,19 @@ header h1{font-size:24px; margin:0 0 10px; letter-spacing:-.01em}
   box-shadow:0 1px 2px rgba(0,0,0,.08)}
 section.view{display:none}
 section.view.on{display:block}
+/* 分类筛选条：全局，叠加在五个视图之上；默认「全部分类」= 不筛 */
+[hidden]{display:none !important}
+.catbar{display:flex; flex-wrap:wrap; gap:6px; margin:0 0 20px}
+.catbar button{
+  border:1px solid var(--line); background:var(--card); color:var(--muted);
+  font:inherit; font-size:12.5px; padding:4px 11px; border-radius:999px; cursor:pointer;
+}
+.catbar button:hover{border-color:var(--accent); color:var(--accent)}
+.catbar button.on{background:var(--accent); border-color:var(--accent); color:#fff}
+.catbar button .n{opacity:.65; margin-left:5px}
+.tag.cat{color:var(--text); border-color:var(--line)}
+.cat-section[hidden]{display:none}
+.cat-empty{color:var(--muted); font-size:13.5px; padding:14px 2px}
 /* 分类导航：移动端为右侧抽屉（点右下/右侧「分类」按钮弹出）；宽屏常驻内容右侧空白 */
 .catfab{
   position:fixed; z-index:15; right:0; top:50%; transform:translateY(-50%);
@@ -298,12 +314,151 @@ details.sources-fold .sources-fold-body{margin-top:6px}
 HTML_SCRIPT = """
 const DATE = document.body.dataset.date;
 
+// —— 分类筛选：全局状态，叠加在五个视图之上；空串 = 全部分类 ——
+let catFilter = '';
+
+// —— 头像：初始只有首字母占位，进入视口才创建图片元素并请求 ——
+// 不依赖 loading="lazy"：旧 iOS / X5 内核不支持它时，也不会在打开页面时
+// 一次性请求所有外链头像、把 load 事件挂住（页面一直转圈）。
+const avatarIO = ('IntersectionObserver' in window)
+  ? new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (!e.isIntersecting) return;
+        avatarIO.unobserve(e.target);
+        loadAvatar(e.target);
+      });
+    }, {rootMargin: '200px'})
+  : null;
+let avatarsReady = document.readyState === 'complete';
+const pendingAvatarRoots = [];
+
+function loadAvatar(w){
+  const url = w.getAttribute('data-avatar');
+  if (!url || w.querySelector('img')) return;
+  const img = document.createElement('img');
+  img.alt = '';
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.setAttribute('referrerpolicy', 'no-referrer');
+  img.onerror = () => { img.style.display = 'none'; };  // 加载失败露出首字母
+  img.src = url;
+  w.appendChild(img);
+}
+function initAvatars(root){
+  if (!avatarsReady){ pendingAvatarRoots.push(root || document); return; }
+  (root || document).querySelectorAll('.avatar-wrap[data-avatar]').forEach(w => {
+    if (w.dataset.avReady) return;
+    w.dataset.avReady = '1';
+    // 没有 IntersectionObserver 的旧 WebView：不加载头像，保留首字母，正文优先
+    if (avatarIO) avatarIO.observe(w);
+  });
+}
+// 头像请求放在 load 之后才开始，保证任何头像都不会拖慢 load 事件
+function bootAvatars(){
+  avatarsReady = true;
+  initAvatars(document);
+  pendingAvatarRoots.forEach(r => initAvatars(r));
+  pendingAvatarRoots.length = 0;
+}
+if (avatarsReady) bootAvatars();
+else window.addEventListener('load', bootAvatars);
+
+// —— 视图：非首屏视图的卡片放在 <template> 里，第一次切换进来时才克隆成真实 DOM ——
+// 视图内容、组卡结构、顺序与统计完全不变，只是把隐藏视图的解析/布局推迟。
+function fillView(section){
+  if (!section || section.dataset.filled) return;
+  section.dataset.filled = '1';
+  const tpl = section.querySelector('template.view-tpl');
+  if (tpl && tpl.content){
+    section.appendChild(tpl.content.cloneNode(true));
+  }
+  initAvatars(section);
+  applyCatFilter();   // 刚克隆出来的卡片也要套用当前分类筛选
+}
+
+// —— 分类筛选：只隐藏不匹配的展示块 / 分类段，不动视图归属与档位 ——
+function applyCatFilter(){
+  document.querySelectorAll('section.view [data-cat]').forEach(el => {
+    el.hidden = !!catFilter && el.dataset.cat !== catFilter;
+  });
+  document.querySelectorAll('.catbar button[data-cat-filter]').forEach(b =>
+    b.classList.toggle('on', (b.dataset.catFilter || '') === catFilter));
+  document.querySelectorAll('section.view').forEach(s => {
+    const empty = s.querySelector('.cat-empty');
+    if (!empty) return;
+    const any = Array.from(s.querySelectorAll('[data-cat]')).some(el => !el.hidden);
+    empty.hidden = any || !catFilter;
+  });
+}
+function setCatFilter(cat){
+  catFilter = cat || '';
+  uiState.cat = catFilter;
+  saveUI();
+  applyCatFilter();
+}
+document.querySelectorAll('.catbar button[data-cat-filter]').forEach(btn =>
+  btn.addEventListener('click', () => setCatFilter(btn.dataset.catFilter || '')));
+
+// —— 界面状态：当前 Tab、分类筛选、每个 Tab 的滚动位置，存浏览器 localStorage ——
+// 按日期分 key；跨浏览器 / 跨端口（origin 变化）不共享，属于预期行为。
+const UI_KEY = 'xdigest:ui:' + DATE;
+const DEFAULT_VIEW = 'mine';
+let uiState = {view: DEFAULT_VIEW, cat: '', scroll: {}};
+try {
+  const saved = JSON.parse(localStorage.getItem(UI_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    uiState.view = saved.view || DEFAULT_VIEW;
+    uiState.cat = saved.cat || '';
+    uiState.scroll = saved.scroll && typeof saved.scroll === 'object' ? saved.scroll : {};
+  }
+} catch (e) {}
+
+let saveTimer = null;
+function saveUI(){
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try { localStorage.setItem(UI_KEY, JSON.stringify(uiState)); } catch (e) {}
+  }, 200);
+}
+
+// 只保留最近 7 天的界面状态 key，旧日期的顺手清掉，避免 localStorage 越积越多。
+function pruneOldUI(){
+  try {
+    const keep = new Set();
+    for (let i = 0; i < 7; i++){
+      const d = new Date(Date.now() - i * 86400000);
+      keep.add('xdigest:ui:' + d.toISOString().slice(0, 10));
+    }
+    const stale = [];
+    for (let i = 0; i < localStorage.length; i++){
+      const k = localStorage.key(i);
+      if (k && k.indexOf('xdigest:ui:') === 0 && !keep.has(k)) stale.push(k);
+    }
+    stale.forEach(k => localStorage.removeItem(k));
+  } catch (e) {}
+}
+
+function currentView(){
+  const on = document.querySelector('section.view.on');
+  return (on && on.dataset.view) || DEFAULT_VIEW;
+}
+
+// 切 Tab 时记下离开时的位置；去过的 Tab 再回来就恢复原处，没去过的从顶部开始。
 function switchView(name){
+  const prev = currentView();
+  if (prev !== name) uiState.scroll[prev] = window.scrollY;
+  uiState.view = name;
   document.querySelectorAll('.tabs button').forEach(b =>
     b.classList.toggle('on', b.dataset.view === name));
-  document.querySelectorAll('section.view').forEach(s =>
-    s.classList.toggle('on', s.dataset.view === name));
-  window.scrollTo({top: 0, behavior: 'smooth'});
+  document.querySelectorAll('section.view').forEach(s => {
+    if (s.dataset.view === name) fillView(s);
+    s.classList.toggle('on', s.dataset.view === name);
+  });
+  saveUI();
+  const target = Number(uiState.scroll[name] || 0);
+  if (target > 0) restoreScroll();
+  else window.scrollTo(0, 0);
 }
 
 // 移动端分类抽屉：右侧「分类」按钮展开，点遮罩 / × / 选分类后收起；宽屏常驻无需开关
@@ -332,7 +487,11 @@ if (wideNav.addEventListener) wideNav.addEventListener('change', e => { if (e.ma
 document.querySelectorAll('.catnav button[data-target]').forEach(btn => {
   btn.addEventListener('click', () => {
     const el = document.getElementById(btn.dataset.target);
-    if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (!el) { closeNav(); return; }
+    // 目标分类被当前筛选隐藏时先回到「全部分类」，否则滚不过去
+    const sec = el.closest('.cat-section');
+    if (sec && sec.hidden) setCatFilter('');
+    el.scrollIntoView({behavior: 'smooth', block: 'start'});
     closeNav();
   });
 });
@@ -340,31 +499,30 @@ document.querySelectorAll('.catnav button[data-target]').forEach(btn => {
 document.querySelectorAll('.tabs button').forEach(btn =>
   btn.addEventListener('click', () => switchView(btn.dataset.view)));
 
-// 记住滚动位置：页面被重新加载（切换预览、刷新）时回到原处。
+// 滚动位置：按 Tab 分开记，页面重载（关闭重开、刷新）时回到原处。
 // 只在真实浏览器里有效；T3 Code 等宿主的内置预览如果不执行页面脚本，就由宿主自己记。
-const SCROLL_KEY = 'xdigest:scroll:' + DATE;
-let scrollTimer = null;
-function saveScroll(){
-  if (scrollTimer) return;
-  scrollTimer = setTimeout(() => {
-    scrollTimer = null;
-    try { sessionStorage.setItem(SCROLL_KEY, String(window.scrollY)); } catch (e) {}
-  }, 200);
-}
 function restoreScroll(){
-  let y = 0;
-  try { y = Number(sessionStorage.getItem(SCROLL_KEY) || 0); } catch (e) {}
+  const y = Number(uiState.scroll[currentView()] || 0);
   if (!y) return;
   let tries = 0;
   const jump = () => {
-    window.scrollTo(0, y);
+    // 目标视图刚显示时可能还没完成布局，先尝试；同时等图片解码后再校正。
+    window.scrollTo(0, Math.min(y, document.documentElement.scrollHeight));
     // 图片懒加载会把页面撑高，滚不到目标位置时再试几次
     if (++tries < 6 && Math.abs(window.scrollY - y) > 4) setTimeout(jump, 250);
   };
-  requestAnimationFrame(jump);
+  requestAnimationFrame(() => requestAnimationFrame(jump));
+}
+function saveScroll(){
+  uiState.scroll[currentView()] = window.scrollY;
+  saveUI();
 }
 window.addEventListener('scroll', saveScroll, {passive: true});
-restoreScroll();
+
+// 启动时恢复上次的 Tab 和分类；滚动位置在 switchView 里一并恢复。
+pruneOldUI();
+if (uiState.cat) setCatFilter(uiState.cat);
+switchView(uiState.view);
 """
 
 
@@ -514,6 +672,52 @@ def make_card(post: dict, item: dict, area: str) -> dict:
 
 
 TIER_RANK = {"must": 3, "watch": 2, "maybe": 1}
+
+
+def category_of(block: dict) -> str:
+    """展示块的分类：没有就归「其他」，保证每个块都有可筛选的分类。"""
+    return (block.get("category") or "").strip() or "其他"
+
+
+def order_categories(by_cat: dict[str, list]) -> list[tuple[str, list]]:
+    """按固定顺序排分类；未知分类（旧 digest 里的历史类）不丢，排在末尾按数量降序。"""
+    by_cat = dict(by_cat)
+    ordered = [(c, by_cat.pop(c))
+               for c in CATEGORY_ORDER + LEGACY_CATEGORY_ORDER if c in by_cat]
+    ordered += sorted(by_cat.items(), key=lambda kv: -len(kv[1]))
+    return ordered
+
+
+def collect_categories(vm: dict) -> list[tuple[str, int]]:
+    """页面筛选条用的分类清单：(分类名, 展示块数)，跨五个视图统计。
+
+    同一个内容项会出现在多个视图里（感兴趣 / 必看 / 全部…），按 content_id（或
+    tweet_id）去重后再计数，所以数字是「这一天这个分类下有多少个内容块」。
+    顺序跟分组一致：固定枚举在前，历史分类与未知分类在后。
+    """
+    counts: dict[str, int] = {}
+    seen: set[str] = set()
+    views = vm.get("views") or {}
+
+    def add(cat: str, block: dict) -> None:
+        key = (block.get("content_id") or block.get("group_id")
+               or block.get("tweet_id") or id(block))
+        if key in seen:
+            return
+        seen.add(str(key))
+        counts[cat] = counts.get(cat, 0) + 1
+
+    for name in ("mine", "must", "all", "maybe", "excluded"):
+        groups = views.get(name) or []
+        if name == "all":
+            for group in groups:
+                cat = (group.get("category") or "").strip() or "其他"
+                for block in group.get("items") or []:
+                    add(cat, block)
+        else:
+            for block in groups:
+                add(category_of(block), block)
+    return [(cat, counts[cat]) for cat, _ in order_categories(counts)]
 
 
 def norm_name(s: str) -> str:
@@ -1041,9 +1245,8 @@ def build_view_content(structured: dict, digest: dict) -> dict:
     all_blocks = make_blocks(expand(is_sel))
     groups_by_cat: dict[str, list] = {}
     for b in all_blocks:
-        groups_by_cat.setdefault(b.get("category") or "其他", []).append(b)
-    ordered = [(c, groups_by_cat.pop(c)) for c in CATEGORY_ORDER if c in groups_by_cat]
-    ordered += sorted(groups_by_cat.items(), key=lambda kv: -len(kv[1]))
+        groups_by_cat.setdefault(category_of(b), []).append(b)
+    ordered = order_categories(groups_by_cat)
 
     # 翻译统计：按内容项来源帖子算（非中文的才计「需要翻译」）
     need_tr = 0
@@ -1136,9 +1339,8 @@ def build_view(structured: dict, digest: dict) -> dict:
     # 先跨分类聚合，再按块所属分类分组：同一事件只出现一次，归到信息量最大的那条的分类
     groups: dict[str, list] = {}
     for b in blocks(expand(lambda c: c.get("selected")), "all"):
-        groups.setdefault(b.get("category") or "其他", []).append(b)
-    ordered = [(c, groups.pop(c)) for c in CATEGORY_ORDER if c in groups]
-    ordered += sorted(groups.items(), key=lambda kv: -len(kv[1]))
+        groups.setdefault(category_of(b), []).append(b)
+    ordered = order_categories(groups)
 
     translated = sum(1 for i in items if (i.get("translation") or "").strip())
     need_tr = sum(1 for i in selected if needs_zh(posts[i["tweet_id"]].get("lang")))
@@ -1178,11 +1380,13 @@ def build_view(structured: dict, digest: dict) -> dict:
 def avatar_html(author: dict) -> str:
     url = (author or {}).get("avatar") or ""
     initial = esc(((author or {}).get("name") or (author or {}).get("handle") or "?")[:1].upper())
-    img = ""
-    if url:
-        img = (f'<img src="{esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" '
-               f'onerror="this.style.display=\'none\'">')
-    return f'<span class="avatar-wrap">{img}<span class="fallback">{initial}</span></span>'
+    if not url:
+        return f'<span class="avatar-wrap"><span class="fallback">{initial}</span></span>'
+    # 初始 HTML 不放 <img>：头像地址先挂在 data-avatar 上，由脚本在进入视口时
+    # 才创建图片并请求。这样即使旧 WebView 不支持 loading="lazy"，也不会在
+    # 打开页面时一次性请求所有外链头像、把 load 事件挂住（表现为一直转圈）。
+    return (f'<span class="avatar-wrap" data-avatar="{esc(url)}">'
+            f'<span class="fallback">{initial}</span></span>')
 
 
 def terms_html(terms: list[dict] | None) -> str:
@@ -1194,6 +1398,11 @@ def terms_html(terms: list[dict] | None) -> str:
         f'<p><b>{esc(t.get("term"))}</b> {esc(t.get("explain"))}</p>' for t in items)
     return (f'<details class="terms"><summary>名词解释 · {len(items)} 个</summary>'
             f'<div class="terms-body">{rows}</div></details>')
+
+
+def cat_tag(block: dict) -> str:
+    """分类标签：每张卡片都显示（包括「其他」与已排除），配合 data-cat 做筛选。"""
+    return f'<span class="tag cat">{esc(category_of(block))}</span>'
 
 
 def member_tag(v: dict) -> str:
@@ -1248,9 +1457,7 @@ def cluster_html(cl: dict, *, excluded: bool = False, show_event: bool = True) -
     tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(cl.get("tier_label"))}</span>'
                  if tier else "")
     topic = cl.get("topic") or cl.get("event") or ""
-    cat = cl.get("category") or ""
-    cat_html = (f'<span class="tag">{esc(cat)}</span>'
-                if cat and cat != "其他" and not excluded else "")
+    cat_html = cat_tag(cl)
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if cl.get("relevance") == "high" else ""
     overview = (f'<p class="esummary">{esc(cl["overview"])}</p>'
                 if cl.get("overview") else "")
@@ -1278,7 +1485,8 @@ def cluster_html(cl: dict, *, excluded: bool = False, show_event: bool = True) -
         extra_tag = ('<span class="tag thread">同一个观点</span>'
                      if cl.get("count", 1) > 1 else "")
     return (
-        f'<article class="card cluster{" excluded" if excluded else ""}" data-id="{esc(ids[0])}">'
+        f'<article class="card cluster{" excluded" if excluded else ""}" '
+        f'data-id="{esc(ids[0])}" data-cat="{esc(category_of(cl))}">'
         f'{head}'
         f'{overview}{terms_html(cl.get("terms"))}'
         f'<ul class="thread">{thread_rows_html(cl)}</ul>'
@@ -1320,16 +1528,14 @@ def group_html(block: dict, *, excluded: bool = False) -> str:
     tier = block.get("tier")
     tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(block.get("tier_label"))}</span>'
                  if tier else "")
-    cat = block.get("category") or ""
-    cat_html = (f'<span class="tag">{esc(cat)}</span>'
-                if cat and cat != "其他" and not excluded else "")
+    cat_html = cat_tag(block)
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if block.get("relevance") == "high" else ""
     views = "".join(eview_html(v) for v in block["views"])
     why = f'<p class="why">{esc(block["why"])}</p>' if block.get("why") else ""
     xreason = f'<p class="xreason">{esc(block["exclude_reason"])}</p>' if excluded else ""
     return (
         f'<article class="card event-card{" excluded" if excluded else ""}" '
-        f'data-id="{esc(ids[0])}">'
+        f'data-id="{esc(ids[0])}" data-cat="{esc(category_of(block))}">'
         f'<div class="card-head">'
         f'<span class="tag event">同一个观点</span>'
         f'<span class="author">{esc(block["title"])}</span>'
@@ -1436,9 +1642,7 @@ def content_html(card: dict, *, excluded: bool = False) -> str:
     tier = card.get("tier")
     tier_html = (f'<span class="tag tier-{esc(tier)}">{esc(card.get("tier_label"))}</span>'
                  if tier else "")
-    cat = card.get("category") or ""
-    cat_html = (f'<span class="tag">{esc(cat)}</span>'
-                if cat and cat != "其他" and not excluded else "")
+    cat_html = cat_tag(card)
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if card.get("relevance") == "high" else ""
     title = card.get("title") or ""
     title_block = f'<h3 class="item-title">{esc(title)}</h3>' if title else ""
@@ -1459,7 +1663,7 @@ def content_html(card: dict, *, excluded: bool = False) -> str:
         f'</div>')
     return (
         f'<article class="card content-card{" excluded" if excluded else ""}" '
-        f'data-id="{esc(card["tweet_id"])}">'
+        f'data-id="{esc(card["tweet_id"])}" data-cat="{esc(category_of(card))}">'
         f'{title_block}{head}{summary}{why}'
         f'{sources}'
         f'{terms_html(card.get("terms"))}{xreason}'
@@ -1480,9 +1684,10 @@ def content_group_html(block: dict, *, excluded: bool = False) -> str:
     cards_html = "".join(
         content_html(c, excluded=(not c.get("selected") and c.get("tier") != "maybe"))
         for c in block["cards"])
+    cat_html = cat_tag(block)
     return (
         f'<article class="card event-card content-group{" excluded" if excluded else ""}" '
-        f'data-id="{esc(block["tweet_ids"][0])}">'
+        f'data-id="{esc(block["tweet_ids"][0])}" data-cat="{esc(category_of(block))}">'
         f'<div class="group-head">'
         f'<span class="tag event">主题</span>'
         f'<h3 class="group-title">{esc(block["title"])}</h3>'
@@ -1490,6 +1695,7 @@ def content_group_html(block: dict, *, excluded: bool = False) -> str:
         f'</div>'
         f'{overview}{terms_html(block.get("terms"))}'
         f'<div class="group-cards">{cards_html}</div>'
+        f'<div class="tags">{cat_html}</div>'
         f'</article>'
     )
 
@@ -1511,9 +1717,7 @@ def card_html(card: dict, *, excluded: bool = False, show_event: bool = True) ->
     topic = card.get("topic") or card.get("event") or ""
     event_tag = (f'<span class="tag event">{esc(topic)}</span>'
                  if topic and show_event else "")
-    cat = card.get("category") or ""
-    cat_html = (f'<span class="tag">{esc(cat)}</span>'
-                if cat and cat != "其他" and not excluded else "")
+    cat_html = cat_tag(card)
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if card.get("relevance") == "high" else ""
     # 正文：有总结就折叠在总结下面；短帖没总结，直接铺开
     body_text = (card.get("body") or "").strip()
@@ -1529,7 +1733,8 @@ def card_html(card: dict, *, excluded: bool = False, show_event: bool = True) ->
     summary_html = (f'<p class="summary">{esc(card["summary"])}</p>'
                     if card.get("summary") else "")
     return (
-        f'<article class="card{" excluded" if excluded else ""}" data-id="{tid}">'
+        f'<article class="card{" excluded" if excluded else ""}" data-id="{tid}" '
+        f'data-cat="{esc(category_of(card))}">'
         f'<div class="card-head">'
         f'{avatar_html(author)}'
         f'<span class="author">{esc(author.get("name"))}</span>'
@@ -1583,21 +1788,39 @@ def render_html(vm: dict) -> str:
         f'<button data-view="excluded">已排除 {s["excluded"]}</button>'
         "</div>",
     ]
+    # 分类筛选条：全局生效（叠加在五个视图之上），默认「全部分类」= 不筛
+    cats = collect_categories(vm)
+    if cats:
+        chips = ['<button class="cat-chip on" type="button" data-cat-filter="">'
+                 '全部分类</button>']
+        for cat, n in cats:
+            chips.append(f'<button class="cat-chip" type="button" '
+                         f'data-cat-filter="{esc(cat)}">{esc(cat)}'
+                         f'<span class="n">{n}</span></button>')
+        parts.append('<div class="catbar" role="group" aria-label="按分类筛选">'
+                     + "".join(chips) + '</div>')
+    CAT_EMPTY = '<div class="cat-empty" hidden>这个分类下没有内容。</div>'
+    # 首屏「感兴趣」直接渲染真实 DOM；其余视图的卡片先放进 <template>，
+    # 第一次切过去时由脚本克隆。页面一打开就显示的视图（不依赖脚本）保持不变。
     parts.append('<section class="view on" data-view="mine">')
     if vm["views"]["mine"]:
         parts.extend(card_html(c) for c in vm["views"]["mine"])
     else:
         parts.append('<div class="foot">今天没有命中你方向的帖子。</div>')
-    parts.append("</section>")
-    parts.append('<section class="view" data-view="must">')
-    if must:
-        parts.extend(card_html(c) for c in must)
-    elif s["selected"]:
-        parts.append('<div class="foot">今天没有达到必看阈值的帖子，切到「全部」看。</div>')
-    else:
-        parts.append('<div class="foot">今天没有入选的帖子。</div>')
-    parts.append("</section>")
+    parts.append(CAT_EMPTY + "</section>")
 
+    must_body = []
+    if must:
+        must_body.extend(card_html(c) for c in must)
+    elif s["selected"]:
+        must_body.append('<div class="foot">今天没有达到必看阈值的帖子，切到「全部」看。</div>')
+    else:
+        must_body.append('<div class="foot">今天没有入选的帖子。</div>')
+    parts.append('<section class="view" data-view="must">'
+                 '<template class="view-tpl">' + "".join(must_body) + '</template>'
+                 + CAT_EMPTY + '</section>')
+
+    # 「全部」视图：分类抽屉常驻（脚本加载时就要能找到它），分类标题和卡片进模板
     parts.append('<section class="view" data-view="all">')
     parts.append('<button class="catfab" type="button" aria-label="分类导航">分类</button>')
     parts.append('<div class="catmask" aria-hidden="true"></div>')
@@ -1606,29 +1829,36 @@ def render_html(vm: dict) -> str:
                  '<button class="catnav-x" type="button" aria-label="关闭">×</button></div>')
     for i, group in enumerate(groups):
         n = sum(block_posts(b) for b in group["items"])
-        parts.append(f'<button data-target="cat-{i}">{esc(group["category"])}'
-                     f'<span class="n">{n}</span></button>')
+        parts.append(f'<button class="cat-jump" data-target="cat-{i}">'
+                     f'{esc(group["category"])}<span class="n">{n}</span></button>')
     parts.append("</nav>")
+    all_body = []
     for i, group in enumerate(groups):
-        parts.append(f'<h2 id="cat-{i}">{esc(group["category"])}</h2>')
-        parts.extend(card_html(c) for c in group["items"])
-    parts.append("</section>")
+        cat = group["category"]
+        cards = "".join(card_html(c) for c in group["items"])
+        all_body.append(f'<div class="cat-section" data-cat="{esc(cat)}">'
+                        f'<h2 class="cat-title" id="cat-{i}">{esc(cat)}</h2>'
+                        f'{cards}</div>')
+    parts.append('<template class="view-tpl">' + "".join(all_body) + '</template>')
+    parts.append(CAT_EMPTY + "</section>")
 
-    parts.append('<section class="view" data-view="maybe">')
-    parts.append('<div class="foot">判断时拿不准、或者信息有点意思但不够进日报的。</div>')
+    maybe_body = ['<div class="foot">判断时拿不准、或者信息有点意思但不够进日报的。</div>']
     if vm["views"]["maybe"]:
-        parts.extend(card_html(c) for c in vm["views"]["maybe"])
+        maybe_body.extend(card_html(c) for c in vm["views"]["maybe"])
     else:
-        parts.append('<div class="foot">今天没有中间档的条目。</div>')
-    parts.append("</section>")
+        maybe_body.append('<div class="foot">今天没有中间档的条目。</div>')
+    parts.append('<section class="view" data-view="maybe">'
+                 '<template class="view-tpl">' + "".join(maybe_body) + '</template>'
+                 + CAT_EMPTY + '</section>')
 
-    parts.append('<section class="view" data-view="excluded">')
-    parts.append('<div class="foot">没被选中的帖子和排除原因。</div>')
+    excluded_body = ['<div class="foot">没被选中的帖子和排除原因。</div>']
     if excluded:
-        parts.extend(card_html(c, excluded=True) for c in excluded)
+        excluded_body.extend(card_html(c, excluded=True) for c in excluded)
     else:
-        parts.append('<div class="foot">没有需要复查的条目。</div>')
-    parts.append("</section>")
+        excluded_body.append('<div class="foot">没有需要复查的条目。</div>')
+    parts.append('<section class="view" data-view="excluded">'
+                 '<template class="view-tpl">' + "".join(excluded_body) + '</template>'
+                 + CAT_EMPTY + '</section>')
 
     if vm.get("mode") == "content":
         stats_line = (f'扫描 {s["scanned"]} 条 · 内容项 {s.get("content_items", 0)} 个'
