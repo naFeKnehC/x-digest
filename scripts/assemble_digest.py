@@ -34,8 +34,12 @@ TIER_SELECTED = {"must", "watch"}
 TIER_MAYBE = "maybe"
 
 # 合法枚举（与 judge.json / SOP 保持一致）
-CATEGORIES = ("工作流与产品", "模型与能力", "研究与方法", "市场观察",
-              "人事与组织", "安全", "基建与平台", "AI 官方速览", "其他")
+CATEGORIES = ("模型与能力", "编码工具与技巧", "AI 工作流与自动化", "产品与行业动态",
+              "研究与方法", "市场观察", "人事与组织", "安全", "基建与平台",
+              "AI 官方速览", "其他")
+# 已废弃的旧分类：只为了让历史 run 目录的 content-plan 仍能重算与校验（历史 digest 不回改），
+# 新计划不要再用；assemble 遇到时只提示、不报错。
+LEGACY_CATEGORIES = ("工作流与产品",)
 REASONS = (
     "纯情绪或玩梗，没有可用信息",
     "同一事件的重复表达，已由代表帖覆盖",
@@ -224,8 +228,8 @@ def _check_item_fields(pid: str, pitem: dict, roots: list[str],
             _err(errs, f"{pid} selected:true 但缺 summary")
         if not text_values["why"].strip():
             _err(errs, f"{pid} selected:true 但缺 why")
-        if (pitem.get("category") or "") not in CATEGORIES:
-            _err(errs, f"{pid} 的 category 非法（应为九选一）：{pitem.get('category')!r}")
+        if (pitem.get("category") or "") not in CATEGORIES + LEGACY_CATEGORIES:
+            _err(errs, f"{pid} 的 category 非法（应为十一选一）：{pitem.get('category')!r}")
     else:
         if tier == TIER_MAYBE:
             if not text_values["summary"].strip():
@@ -340,6 +344,13 @@ def _check_groups(groups, plan_ids: set[str]) -> list[str]:
 
 def _err(errs: list[str], msg: str) -> None:
     errs.append(msg)
+
+
+def legacy_categories(plan: dict) -> list[str]:
+    """计划里仍在用的旧分类（只提示，不阻断）：历史 run 重算时会出现。"""
+    used = {(it.get("category") or "") for it in (plan.get("items") or [])
+            if isinstance(it, dict)}
+    return sorted(used & set(LEGACY_CATEGORIES))
 
 
 def assemble(structured: dict, decisions: dict, plan: dict) -> tuple[dict | None, list[str]]:
@@ -479,6 +490,9 @@ def main() -> int:
     n_sel = sum(1 for i in digest["items"] if i.get("selected"))
     n_groups = len(digest["groups"])
     print(f"组装完成：{n_items} 个内容项（入选 {n_sel}）、{n_groups} 个主题组")
+    for cat in legacy_categories(plan):
+        print(f"提示：内容计划仍在用已废弃的分类「{cat}」，新计划请改用新枚举",
+              file=sys.stderr)
     print(f"最终 digest：{common.digest_path(args.date)}")
     return 0
 
