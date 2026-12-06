@@ -243,6 +243,20 @@ python3 scripts/render.py --date <今天>                    # → out/<今天>/
 
 - 聊天里发中文摘要：必看全部列出，观察档挑重点，总条数不超过 25 条。
 - 说清扫描 / 内容项 / 入选的真实数字，给出 HTML 绝对路径。没值得报的就直说，不要凑数。
+- 本机页面服务：
+
+  ```bash
+  curl -s "http://127.0.0.1:8766/" >/dev/null && echo 复用
+  nohup python3 scripts/serve.py --date <date> --no-open --idle-timeout 14400 \
+    > tmp/serve.log 2>&1 & disown
+  ```
+
+  端口 8766 被占时会自动向后找，并在 `tmp/serve.log` 里写明实际端口；
+  `--idle-timeout` 按「最后一次请求」计时，连续 4 小时没人访问会自行退出并清理 pid。
+  页面状态（Tab / 分类 / 滚动位置）存在浏览器 localStorage，按日期分 key，只保留最近 7 天；
+  跨浏览器或跨端口不共享，属于预期行为。
+- 可选：要在手机上直接看，本地跑 `python3 scripts/preview.py --date <date>`，手机连同一 Wi-Fi 打开
+  打印出的局域网地址（不要用 `127.0.0.1`）；直接把 HTML 传过去打开也可以。预览是临时进程，看完 `Ctrl-C` 结束。
 
 ---
 

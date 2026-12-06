@@ -1,6 +1,6 @@
 # scripts/
 
-七个脚本，各管一个环节，互不调用业务逻辑。测试统一放 `tests/`。
+七个业务脚本加一个预览脚本，各管一个环节，互不调用业务逻辑。测试统一放 `tests/`。
 
 | 脚本 | 干什么 | 用法 |
 |---|---|---|
@@ -11,6 +11,7 @@
 | `assemble_digest.py` | 核对同一 run 的来源包 / 根筛 / 展开输入，校验内容计划，推导 root_post_ids / post_ids / content_id / group_id 后原子写 digest | `python3 scripts/assemble_digest.py --date 2026-11-24` |
 | `validate_digest.py` | 校验来源包稳定、根筛覆盖、展开、内容计划、digest 与重算结果一致、渲染构造正常 | `python3 scripts/validate_digest.py --date 2026-11-24` |
 | `render.py` | structured + digest → `out/` 下的 HTML 和 Markdown（兼容新内容包 / 旧单帖 digest） | `python3 scripts/render.py --date 2026-11-24` |
+| `preview.py` | 起临时静态服务预览某天日报，打印本机 / 局域网地址，方便手机同一 Wi-Fi 打开；不生成、不改数据 | `python3 scripts/preview.py`<br>`python3 scripts/preview.py --date 2026-11-24 --open` |
 
 判断那一步由 AI 完成，规则在 `judge.json`。每轮判断的中间产物写入
 `tmp/runs/<date>/<run_id>/`（run_id 由 prepare 生成并记为 current）：
