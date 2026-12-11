@@ -1,0 +1,971 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x-digest 目录结构与每日工作流</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f5f7fa;
+  --card: #ffffff;
+  --text: #1f2937;
+  --dim: #5b6577;
+  --border: #e2e8f0;
+  --code-bg: #f1f5f9;
+  --blue-fg: #1d4ed8; --blue-bg: #dbeafe;
+  --amber-fg: #b45309; --amber-bg: #fef3c7;
+  --green-fg: #15803d; --green-bg: #dcfce7;
+  --gray-fg: #475569; --gray-bg: #f1f5f9;
+  --red-fg: #b91c1c; --red-bg: #fee2e2;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --text: #e6e8ec;
+    --dim: #9aa1ab;
+    --border: #2a2f3a;
+    --code-bg: #1e2530;
+    --blue-fg: #93c5fd; --blue-bg: #1c3050;
+    --amber-fg: #fcd34d; --amber-bg: #3f2f10;
+    --green-fg: #86efac; --green-bg: #14361f;
+    --gray-fg: #cbd5e1; --gray-bg: #27303d;
+    --red-fg: #fca5a5; --red-bg: #451a1a;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.65;
+}
+.wrap {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 34px 20px 64px;
+}
+header h1 {
+  margin: 0 0 6px;
+  font-size: clamp(22px, 5vw, 30px);
+  line-height: 1.3;
+  letter-spacing: .01em;
+}
+.lede { margin: 0; color: var(--dim); font-size: 14px; }
+.lede code { white-space: nowrap; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.badge.blue  { color: var(--blue-fg);  background: var(--blue-bg);  border-color: color-mix(in srgb, var(--blue-fg) 25%, transparent); }
+.badge.amber { color: var(--amber-fg); background: var(--amber-bg); border-color: color-mix(in srgb, var(--amber-fg) 30%, transparent); }
+.badge.green { color: var(--green-fg); background: var(--green-bg); border-color: color-mix(in srgb, var(--green-fg) 28%, transparent); }
+.badge.gray  { color: var(--gray-fg);  background: var(--gray-bg);  border-color: color-mix(in srgb, var(--gray-fg) 25%, transparent); }
+.badge.red   { color: var(--red-fg);   background: var(--red-bg);   border-color: color-mix(in srgb, var(--red-fg) 25%, transparent); }
+
+section {
+  margin-top: 30px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 22px 22px 26px;
+}
+section > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 4px;
+  font-size: 19px;
+}
+.sec-no {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--blue-fg);
+  background: var(--blue-bg);
+  border-radius: 6px;
+  padding: 1px 7px;
+}
+.sec-sub {
+  margin: 0 0 16px;
+  color: var(--dim);
+  font-size: 13.5px;
+}
+
+/* ============ 目录树 ============ */
+.tree, .tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tree ul {
+  margin-left: 6px;
+  padding-left: 15px;
+  border-left: 1px dashed var(--border);
+}
+.tree li { padding: 3px 0; }
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+}
+.name {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--code-bg);
+  border-radius: 5px;
+  padding: 1px 6px;
+  overflow-wrap: anywhere;
+}
+.row.root .name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.desc {
+  color: var(--dim);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+/* ============ 图例与规则 ============ */
+.diagram {
+  margin: 4px 0 16px;
+  border: 1px solid #d8e0ea;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 12px;
+  overflow-x: auto;
+}
+.diagram .mermaid {
+  margin: 0;
+  display: flex;
+  justify-content: center;
+  background: transparent;
+  color: #0f172a;
+}
+.diagram svg { max-width: 100%; height: auto; }
+.fallback {
+  margin: 8px 2px 0;
+  color: #64748b;
+  font-size: 12.5px;
+}
+
+.rules {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 20px;
+}
+.rule {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 11px 13px;
+  font-size: 13px;
+}
+.rule h4 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+.rule p { margin: 0; color: var(--dim); }
+.rule.gate { border-color: color-mix(in srgb, var(--green-fg) 45%, var(--border)); }
+
+/* ============ 步骤明细 ============ */
+.phase { margin-top: 22px; }
+.phase h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 10px;
+  font-size: 15.5px;
+}
+.phase-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 50%;
+  background: var(--gray-bg);
+  color: var(--gray-fg);
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.step {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.step.script { border-left-color: #2563eb; }
+.step.ai     { border-left-color: #d97706; }
+.step.gate   { border-left-color: #16a34a; }
+.step.out    { border-left-color: #64748b; }
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  height: 21px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--code-bg);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.step-head .cmd {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.io {
+  display: grid;
+  grid-template-columns: 2.4em minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.io dt {
+  color: var(--dim);
+  font-size: 12px;
+}
+.io dd {
+  margin: 0;
+  min-width: 0;
+}
+.note {
+  margin: 7px 0 0;
+  color: var(--dim);
+  font-size: 12.8px;
+}
+.gate-note {
+  margin: 8px 0 0;
+  border: 1px solid color-mix(in srgb, var(--green-fg) 45%, var(--border));
+  background: var(--green-bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12.8px;
+}
+.gate-note strong { color: var(--green-fg); }
+
+code {
+  font-family: var(--mono);
+  font-size: .92em;
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 0 4px;
+  overflow-wrap: anywhere;
+}
+.io dd code { padding: 0 4px; }
+
+footer {
+  margin-top: 28px;
+  color: var(--dim);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+@media (max-width: 720px) {
+  .rules { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .wrap { padding: 22px 13px 46px; }
+  section { padding: 16px 13px 20px; border-radius: 12px; }
+  .tree ul { padding-left: 11px; margin-left: 3px; }
+  .step { padding: 10px 11px; }
+  .diagram { padding: 8px; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+
+<header>
+  <h1>x-digest 目录结构与每日工作流</h1>
+  <p class="lede">脚本负责搬运，AI 负责判断，浏览器负责展示。只读 X 列表，日期一律北京时间。下方图例同时适用于目录树与流程图。</p>
+  <div class="legend">
+    <span class="badge blue">脚本步骤</span>
+    <span class="badge amber">AI 判断步骤</span>
+    <span class="badge green">验收点</span>
+    <span class="badge gray">产物 / 输出</span>
+    <span class="badge green">git 跟踪</span>
+    <span class="badge red">git 忽略</span>
+  </div>
+</header>
+
+<!-- ============================================================ -->
+<!-- 一、目录结构 -->
+<!-- ============================================================ -->
+<section id="tree">
+  <h2><span class="sec-no">01</span>目录结构</h2>
+  <p class="sec-sub">根目录关键项。每行标注「谁写」与是否被 git 忽略；缩进表示所属层级。命令都在仓库根执行。</p>
+
+  <ul class="tree">
+    <li>
+      <div class="row root">
+        <span class="name">x-digest/</span>
+        <span class="desc">仓库根；所有命令在此执行</span>
+      </div>
+      <ul>
+        <li>
+          <div class="row">
+            <span class="name">bot.toml · role.md · CLAUDE.md · AGENTS.md · README.md</span>
+            <span class="badge gray">维护者</span>
+            <span class="badge green">跟踪</span>
+            <span class="desc">项目说明、agent 约定与入口文档</span>
+          </div>
+        </li>
+        <li>
+          <div class="row">
+            <span class="name">.env</span>
+            <span class="badge gray">用户写</span>
+            <span class="badge red">忽略</span>
+            <span class="desc">唯一凭据 <code>TIKHUB_TOKEN</code>；不打印、不复制到别处</span>
+          </div>
+        </li>
+
+        <li>
+          <div class="row">
+            <span class="name">SOP/</span>
+            <span class="badge gray">维护者</span>
+            <span class="badge green">跟踪</span>
+            <span class="desc">作业规范目录</span>
+          </div>
+          <ul>
+            <li>
+              <div class="row">
+                <span class="name">daily.md</span>
+                <span class="desc">每日流程 SOP；开工先读它和 <code>src/config/judge.json</code></span>
+              </div>
+            </li>
+          </ul>
+        </li>
+
+        <li>
+          <div class="row">
+            <span class="name">scripts/</span>
+            <span class="badge gray">维护者</span>
+            <span class="badge green">跟踪</span>
+            <span class="desc">脚本层；只搬运、校验、渲染，不替 AI 判断</span>
+          </div>
+          <ul>
+            <li>
+              <div class="row">
+                <span class="name">common.py</span>
+                <span class="desc">路径常量、JSON 读写、时间转换、state、run 目录（被 import，不单独运行）</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">fetch.py</span>
+                <span class="badge blue">写 raw</span>
+                <span class="desc">TikHub REST → raw；<code>--expand-ids</code> 只补指定帖子全文</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">build.py</span>
+                <span class="badge blue">写 structured</span>
+                <span class="desc">raw → structured：归一、跨天去重、quote / retweet 关系抽取合并</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">prepare_digest.py</span>
+                <span class="badge blue">写 run 输入</span>
+                <span class="desc">structured → 来源包；默认写 <code>prepare.json</code>，<code>--expand</code> 写 <code>expanded.json</code></span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">assemble_digest.py</span>
+                <span class="badge blue">写 digest</span>
+                <span class="desc">校验内容计划，推导 ID 后原子写 digest；<code>--check-plan</code> 只校验不写</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">validate_digest.py</span>
+                <span class="badge green">校验</span>
+                <span class="desc">来源包稳定、根筛覆盖、展开一致、digest 与重算一致、渲染构造正常</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">render.py</span>
+                <span class="badge gray">写 out/</span>
+                <span class="desc">structured + digest → 固定模板 HTML / Markdown</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">item_rules.py</span>
+                <span class="desc">item 形状与组合约束校验</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">serve.py · preview.py</span>
+                <span class="desc">本地页面服务（127.0.0.1:8766，空闲自毁）/ 局域网手机预览</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">clean_tmp.py</span>
+                <span class="desc">tmp 审计与清理（默认保留最近 7 天）</span>
+              </div>
+            </li>
+          </ul>
+        </li>
+
+        <li>
+          <div class="row">
+            <span class="name">src/</span>
+            <span class="desc">数据、配置、schema、中间产物、文档与备份</span>
+          </div>
+          <ul>
+            <li>
+              <div class="row">
+                <span class="name">data/</span>
+                <span class="desc">三层数据 + 水位线；全部本地 JSON，无数据库</span>
+              </div>
+              <ul>
+                <li>
+                  <div class="row">
+                    <span class="name">raw/&lt;date&gt;/</span>
+                    <span class="badge blue">fetch.py 写</span>
+                    <span class="badge red">忽略</span>
+                    <span class="desc"><code>page-*.json</code> 时间线、<code>detail-*.json</code> 单帖详情、<code>fetch-*.json</code> 抓取清单；旁路 <code>members-*</code> / <code>followings-*</code> 不进日报</span>
+                  </div>
+                </li>
+                <li>
+                  <div class="row">
+                    <span class="name">structured/&lt;date&gt;.json</span>
+                    <span class="badge blue">build.py 写</span>
+                    <span class="badge red">忽略</span>
+                    <span class="desc">归一后的帖子（text / text_full / truncated / script / type / target_id / in_timeline）</span>
+                  </div>
+                </li>
+                <li>
+                  <div class="row">
+                    <span class="name">digest/&lt;date&gt;.json</span>
+                    <span class="badge blue">assemble 写</span>
+                    <span class="badge red">忽略</span>
+                    <span class="desc">脚本组装的最终判断结果，渲染只认它</span>
+                  </div>
+                </li>
+                <li>
+                  <div class="row">
+                    <span class="name">state.json</span>
+                    <span class="badge blue">各脚本写</span>
+                    <span class="badge red">忽略</span>
+                    <span class="desc">抓取水位线 <code>last_window_end</code>；下次 fetch 从这里开始</span>
+                  </div>
+                </li>
+              </ul>
+            </li>
+
+            <li>
+              <div class="row">
+                <span class="name">work/</span>
+                <span class="badge green">跟踪</span>
+                <span class="desc">运行期中间产物；出错可单独重跑，不必从头抓</span>
+              </div>
+              <ul>
+                <li>
+                  <div class="row">
+                    <span class="name">runs/&lt;date&gt;/&lt;run_id&gt;/</span>
+                    <span class="badge gray">脚本 + AI 写</span>
+                    <span class="badge green">跟踪</span>
+                    <span class="desc">每轮判断共用一个 run 目录；<code>current</code> 记录当天最新 run_id</span>
+                  </div>
+                  <ul>
+                    <li>
+                      <div class="row">
+                        <span class="name">prepare.json</span>
+                        <span class="badge blue">prepare 写</span>
+                        <span class="desc">根筛输入：每包只有 <code>root_post_id</code> + 根帖正文 + <code>related_count</code>，不含关联帖 ID</span>
+                      </div>
+                    </li>
+                    <li>
+                      <div class="row">
+                        <span class="name">root-decisions.json</span>
+                        <span class="badge amber">AI 写</span>
+                        <span class="desc">根筛输出：<code>root_post_id → continue | discard</code>，每个根都必须出现</span>
+                      </div>
+                    </li>
+                    <li>
+                      <div class="row">
+                        <span class="name">expanded.json</span>
+                        <span class="badge blue">prepare --expand 写</span>
+                        <span class="desc">展开输入：含且仅含 continue 包，根帖 + 关联帖全文（带 depth / relation）</span>
+                      </div>
+                    </li>
+                    <li>
+                      <div class="row">
+                        <span class="name">content-plan.json</span>
+                        <span class="badge amber">AI 写</span>
+                        <span class="desc">内容计划：AI 只写决策字段，<code>content_id</code> / <code>post_ids</code> 等由 assemble 推导</span>
+                      </div>
+                    </li>
+                  </ul>
+                </li>
+                <li>
+                  <div class="row">
+                    <span class="name">renders/</span>
+                    <span class="badge gray">render.py 写</span>
+                    <span class="badge green">跟踪</span>
+                    <span class="desc">同日试跑 / 补跑的 HTML（<code>&lt;date&gt;-&lt;HHMM&gt;.html</code>），不覆盖正式版</span>
+                  </div>
+                </li>
+              </ul>
+            </li>
+
+            <li>
+              <div class="row">
+                <span class="name">config/judge.json</span>
+                <span class="badge gray">用户改</span>
+                <span class="badge green">跟踪</span>
+                <span class="desc">判断规则就是提示词：<code>triage</code> / <code>root_triage</code> / <code>select</code> / <code>interest</code> + 关注方向；调口味只改这里</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">schema/</span>
+                <span class="badge gray">维护者</span>
+                <span class="badge green">跟踪</span>
+                <span class="desc">写内容计划前先读的声明文件</span>
+              </div>
+              <ul>
+                <li>
+                  <div class="row">
+                    <span class="name">item-labels.json</span>
+                    <span class="desc">item 评价字段声明与推荐写法</span>
+                  </div>
+                </li>
+                <li>
+                  <div class="row">
+                    <span class="name">user-categories.json</span>
+                    <span class="desc">用户分类方向（AI 工作流 / AI 最新资讯 / 交易等）</span>
+                  </div>
+                </li>
+              </ul>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">docs/</span>
+                <span class="badge gray">维护者</span>
+                <span class="badge green">跟踪</span>
+                <span class="desc">研究资料与本流程图（<code>workflow.html</code>）</span>
+              </div>
+            </li>
+            <li>
+              <div class="row">
+                <span class="name">backup/</span>
+                <span class="badge gray">脚本 / 维护者</span>
+                <span class="badge red">忽略</span>
+                <span class="desc">历史备份</span>
+              </div>
+            </li>
+          </ul>
+        </li>
+
+        <li>
+          <div class="row">
+            <span class="name">out/&lt;date&gt;/&lt;date&gt;.html | .md</span>
+            <span class="badge gray">render.py 写</span>
+            <span class="badge red">忽略</span>
+            <span class="desc">正式日报；只放正式版，双击即可查看</span>
+          </div>
+        </li>
+        <li>
+          <div class="row">
+            <span class="name">tmp/</span>
+            <span class="badge gray">AI / 脚本写</span>
+            <span class="badge red">忽略（README 除外）</span>
+            <span class="desc"><code>ids.txt</code> 待补全文 ID、<code>serve.log</code> 服务日志、一次性草稿；只写项目内</span>
+          </div>
+        </li>
+        <li>
+          <div class="row">
+            <span class="name">tests/</span>
+            <span class="badge gray">维护者</span>
+            <span class="badge green">跟踪</span>
+            <span class="desc">单测；使用合成数据，不依赖真实数据文件</span>
+          </div>
+        </li>
+      </ul>
+    </li>
+  </ul>
+</section>
+
+<!-- ============================================================ -->
+<!-- 二、每日工作流 -->
+<!-- ============================================================ -->
+<section id="flow">
+  <h2><span class="sec-no">02</span>每日工作流</h2>
+  <p class="sec-sub">从抓取到渲染的完整链路。蓝色为脚本、橙色为 AI 判断、绿色为验收点、灰色为产物；虚线表示循环或回退。</p>
+
+  <div class="diagram">
+    <pre class="mermaid">
+flowchart TD
+  A["fetch.py<br/>抓时间线"] --> B["build.py<br/>归一 + 跨天去重"]
+  B --> C["prepare_digest.py<br/>切来源包 · 建 run"]
+  C --> D["AI triage<br/>挑待补全文"]
+  D -->|"有待补 ID → tmp/ids.txt"| E["fetch.py --expand-ids<br/>补 detail 全文"]
+  E --> F["build.py<br/>重建结构化"]
+  F --> G["prepare_digest.py<br/>重建 prepare.json"]
+  G -.->|"自循环：回到 triage 复核"| D
+  D -->|"无待补 ID"| H["AI root_triage<br/>continue / discard"]
+  H --> I["prepare_digest.py --expand<br/>展开 continue 包"]
+  I --> J["AI 内容计划<br/>select + interest"]
+  J --> K{"assemble --check-plan<br/>退出码 0？"}
+  K -->|"是"| L["assemble_digest.py<br/>组装 digest"]
+  K -.->|"否：按提示修计划"| J
+  L --> M{"validate_digest.py<br/>退出码 0？"}
+  M -->|"是"| N["render.py<br/>固定模板"]
+  M -.->|"FAIL：修复后重跑"| K
+  N --> O["out/&lt;date&gt;/&lt;date&gt;.html + .md"]
+  N -.->|"同日试跑 / 补跑"| P["src/work/renders/&lt;date&gt;-&lt;HHMM&gt;.html"]
+
+  classDef script fill:#dbeafe,stroke:#2563eb,color:#0f172a,stroke-width:1.5px
+  classDef ai fill:#fef3c7,stroke:#d97706,color:#3b2405,stroke-width:1.5px
+  classDef check fill:#dcfce7,stroke:#16a34a,color:#052e16,stroke-width:1.5px
+  classDef out fill:#e2e8f0,stroke:#64748b,color:#0f172a,stroke-width:1.5px
+  class A,B,C,E,F,G,I,L,N script
+  class D,H,J ai
+  class K,M check
+  class O,P out
+    </pre>
+    <p class="fallback" id="mermaid-fallback" hidden>Mermaid 未能加载（需要联网访问 CDN）。下方步骤明细已完整列出全部流程、读写文件与验收点，可直接阅读。</p>
+  </div>
+
+  <div class="rules">
+    <div class="rule">
+      <h4>唯一自循环</h4>
+      <p>阶段 B：AI triage 挑出待补 ID → 补全文 → build / prepare 重建 → 回到 triage 复核，直到 <code>tmp/ids.txt</code> 为空或没有新 ID 才退出。</p>
+    </div>
+    <div class="rule">
+      <h4>三处分叉</h4>
+      <p>① triage 有无待补 ID；② <code>--check-plan</code> 通过与否；③ <code>validate</code> 通过与否。其余步骤严格串行，后一步依赖前一步产物。</p>
+    </div>
+    <div class="rule gate">
+      <h4>关键验收点</h4>
+      <p><code>assemble --check-plan</code> 退出码 0；<code>validate_digest.py</code> 退出码 0；同日试跑写 <code>src/work/renders/</code>，不覆盖当天主日报。</p>
+    </div>
+  </div>
+
+  <!-- 阶段 A -->
+  <div class="phase">
+    <h3><span class="phase-no">A</span>抓取与结构化（串行）</h3>
+    <ol class="steps">
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">1</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/fetch.py</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>.env</code>（<code>TIKHUB_TOKEN</code>）、<code>src/data/state.json</code>（水位线）、<code>scripts/common.py</code> 的 <code>LIST_ID</code></dd>
+          <dt>写</dt><dd><code>src/data/raw/&lt;date&gt;/page-*.json</code>、<code>fetch-*.json</code>；更新 <code>src/data/state.json</code></dd>
+        </dl>
+        <p class="note">按水位线抓时间线，默认最多 10 页。若输出「已达到页数上限」，说明窗口没取完，交付时必须如实告诉用户，必要时调大上限或缩短窗口重跑。</p>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">2</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/build.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>src/data/raw/&lt;date&gt;/page-*.json</code>、<code>detail-*.json</code>；前一天（严格更早、最近有 page 的 raw 日期）的原始 timeline 条目 id</dd>
+          <dt>写</dt><dd><code>src/data/structured/&lt;date&gt;.json</code>（顶层 window / stats / posts）</dd>
+        </dl>
+        <p class="note">归一、去重、关系抽取与合并；默认按前一天原始 timeline 条目 id 跨天去重，统计见 <code>stats.deduped_prev</code>。补跑历史用 <code>--no-dedupe-prev</code> 关闭。</p>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">3</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/prepare_digest.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>src/data/structured/&lt;date&gt;.json</code></dd>
+          <dt>写</dt><dd><code>src/work/runs/&lt;date&gt;/&lt;run_id&gt;/prepare.json</code>、<code>current</code></dd>
+        </dl>
+        <p class="note">以唯一 <code>root_post_id</code> 切来源包。根筛输入每包只给根帖正文 + <code>related_count</code>，<strong>不含关联帖 ID 清单</strong>。</p>
+      </li>
+    </ol>
+  </div>
+
+  <!-- 阶段 B -->
+  <div class="phase">
+    <h3><span class="phase-no">B</span>粗筛 / 补全文（自循环）</h3>
+    <ol class="steps">
+      <li class="step ai">
+        <div class="step-head">
+          <span class="num">4</span>
+          <span class="badge amber">AI 判断</span>
+          <span class="cmd">triage：挑待补全文的帖子</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>run 目录 <code>prepare.json</code>；<code>src/config/judge.json</code> 的 <code>prompts.triage</code></dd>
+          <dt>写</dt><dd><code>tmp/ids.txt</code>（一行一个待补 ID；无则清空文件）</dd>
+        </dl>
+        <p class="note">补全文由 AI 按正文语义判断，没有自动开关。<code>truncated:true</code> 只表示确定被折叠（以 … / ... 结尾），<code>truncated:false</code> 不代表一定完整。</p>
+        <div class="gate-note"><strong>分叉：</strong><code>tmp/ids.txt</code> 为空 → 直接进入阶段 C；非空 → 执行 5–7 后回到第 4 步复核。</div>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">5</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/fetch.py --date &lt;今天&gt; --expand-ids tmp/ids.txt</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>tmp/ids.txt</code></dd>
+          <dt>写</dt><dd><code>src/data/raw/&lt;date&gt;/detail-*.json</code>（一帖一个文件）</dd>
+        </dl>
+        <p class="note">只补挑出来的 ID，已补过的不重复拉（TikHub 按次计费）。</p>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">6</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/build.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>raw 的 <code>page-*.json</code> + 新补的 <code>detail-*.json</code></dd>
+          <dt>写</dt><dd>重建 <code>src/data/structured/&lt;date&gt;.json</code>（<code>text_full</code> 变完整）</dd>
+        </dl>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">7</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/prepare_digest.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>重建后的 <code>structured/&lt;date&gt;.json</code></dd>
+          <dt>写</dt><dd>重建 run 目录 <code>prepare.json</code></dd>
+        </dl>
+        <div class="gate-note"><strong>自循环：</strong>回到第 4 步，用补全后的正文重新 triage。仍有待补 ID 就重复 5–7；直到没有待补 ID 才进入阶段 C。</div>
+      </li>
+    </ol>
+  </div>
+
+  <!-- 阶段 C -->
+  <div class="phase">
+    <h3><span class="phase-no">C</span>根筛与展开（串行）</h3>
+    <ol class="steps">
+      <li class="step ai">
+        <div class="step-head">
+          <span class="num">8</span>
+          <span class="badge amber">AI 判断</span>
+          <span class="cmd">root_triage：根筛</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>run 目录 <code>prepare.json</code>；<code>src/config/judge.json</code> 的 <code>prompts.root_triage</code></dd>
+          <dt>写</dt><dd>run 目录 <code>root-decisions.json</code>（<code>root_post_id → continue | discard</code>）</dd>
+        </dl>
+        <p class="note">只看根帖正文 + <code>related_count</code> 判断，输入里没有关联帖 ID 清单。每个根都必须出现；<code>discard</code> 整包不展开，关联帖也不进后续判断。</p>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">9</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/prepare_digest.py --date &lt;今天&gt; --expand</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>structured/&lt;date&gt;.json</code>、run 目录 <code>root-decisions.json</code></dd>
+          <dt>写</dt><dd>run 目录 <code>expanded.json</code>（仅 continue 包；根帖 + 关联帖全文，带 depth / relation）</dd>
+        </dl>
+        <p class="note">AI 只读 <code>expanded.json</code>，不写它。</p>
+      </li>
+    </ol>
+  </div>
+
+  <!-- 阶段 D -->
+  <div class="phase">
+    <h3><span class="phase-no">D</span>内容计划（AI 判断）</h3>
+    <ol class="steps">
+      <li class="step ai">
+        <div class="step-head">
+          <span class="num">10</span>
+          <span class="badge amber">AI 判断</span>
+          <span class="cmd">select + interest：写内容计划</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>run 目录 <code>expanded.json</code>；<code>src/config/judge.json</code> 的 <code>prompts.select</code> / <code>prompts.interest</code>；<code>src/schema/item-labels.json</code>、<code>src/schema/user-categories.json</code></dd>
+          <dt>写</dt><dd>run 目录 <code>content-plan.json</code>（<code>plan_id</code>、<code>source_roots</code>、<code>tier</code>、<code>category</code>、<code>title</code>、<code>summary</code>、<code>why</code>、<code>relevance</code>、<code>translations</code>、<code>terms</code>、<code>groups</code>）</dd>
+        </dl>
+        <p class="note"><strong>禁止 AI 写</strong> <code>content_id</code> / <code>root_post_ids</code> / <code>post_ids</code> / <code>group_id</code>，这些由 assemble 推导。每个 continue 来源包恰好归属一个内容项；多个来源包可围绕同一事件/信息锚点合并，观点可以相反；非简体中文来源帖必须给中文译文，不伪造翻译。</p>
+      </li>
+    </ol>
+  </div>
+
+  <!-- 阶段 E -->
+  <div class="phase">
+    <h3><span class="phase-no">E</span>组装与校验（串行，含两道验收）</h3>
+    <ol class="steps">
+      <li class="step gate">
+        <div class="step-head">
+          <span class="num">11</span>
+          <span class="badge green">脚本 · 验收点</span>
+          <span class="cmd">python3 scripts/assemble_digest.py --date &lt;今天&gt; --check-plan</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>同一 run 的 <code>prepare.json</code> / <code>root-decisions.json</code> / <code>expanded.json</code> + <code>content-plan.json</code></dd>
+          <dt>写</dt><dd>无（只校验，不写 digest）</dd>
+        </dl>
+        <div class="gate-note"><strong>验收点 1：</strong>退出码必须为 <strong>0</strong> 才继续。不通过时按提示修 <code>content-plan.json</code>，再重跑本步。</div>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">12</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/assemble_digest.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd>run 输入、<code>content-plan.json</code>、<code>structured/&lt;date&gt;.json</code></dd>
+          <dt>写</dt><dd><code>src/data/digest/&lt;date&gt;.json</code>（推导 ID 后严格校验、原子写入）</dd>
+        </dl>
+        <p class="note">推导 <code>content_id = c-&lt;最小根帖ID&gt;</code>、<code>root_post_ids</code>、<code>post_ids</code>、<code>group_id</code>；<code>selected</code> 按 <code>tier</code> 派生（must / watch → true）。</p>
+      </li>
+
+      <li class="step gate">
+        <div class="step-head">
+          <span class="num">13</span>
+          <span class="badge green">脚本 · 验收点</span>
+          <span class="cmd">python3 scripts/validate_digest.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>structured/&lt;date&gt;.json</code>、<code>digest/&lt;date&gt;.json</code>、同一 run 目录全部中间产物</dd>
+          <dt>写</dt><dd>无（打印校验报告）</dd>
+        </dl>
+        <div class="gate-note"><strong>验收点 2：</strong>退出码必须为 <strong>0</strong> 才继续渲染。报 FAIL 时按打印条目修 <code>root-decisions.json</code> / <code>content-plan.json</code>，改完重新执行 11 → 12 再校验。</div>
+        <p class="note">校验内容：来源包稳定、根筛覆盖、展开一致、内容计划、digest 与重算结果一致、渲染构造正常。</p>
+      </li>
+    </ol>
+  </div>
+
+  <!-- 阶段 F -->
+  <div class="phase">
+    <h3><span class="phase-no">F</span>渲染与预览（串行）</h3>
+    <ol class="steps">
+      <li class="step out">
+        <div class="step-head">
+          <span class="num">14</span>
+          <span class="badge blue">脚本</span>
+          <span class="cmd">python3 scripts/render.py --date &lt;今天&gt;</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>src/data/structured/&lt;date&gt;.json</code>、<code>src/data/digest/&lt;date&gt;.json</code></dd>
+          <dt>写</dt><dd>正式版：<code>out/&lt;date&gt;/&lt;date&gt;.html</code> + <code>.md</code></dd>
+        </dl>
+        <div class="gate-note"><strong>同日试跑 / 补跑：</strong>用 <code>XDIGEST_OUT=src/work/renders python3 scripts/render.py --out &lt;日期&gt;-&lt;HHMM&gt;</code>，写到 <code>src/work/renders/&lt;date&gt;-&lt;HHMM&gt;.html</code>，<strong>不覆盖</strong>当天主日报。确认替换正式版后才直接写 <code>out/</code>。</div>
+        <p class="note">模板固定：HTML / CSS / JS 统一由 <code>render.py</code> 生成；日常只写数据，不手改 <code>out/</code> 的 HTML，也不在流程里顺带改模板。</p>
+      </li>
+
+      <li class="step script">
+        <div class="step-head">
+          <span class="num">15</span>
+          <span class="badge blue">脚本（可选）</span>
+          <span class="cmd">serve.py / preview.py</span>
+        </div>
+        <dl class="io">
+          <dt>读</dt><dd><code>out/&lt;date&gt;/</code> 下渲染好的 HTML</dd>
+          <dt>写</dt><dd>无；<code>tmp/serve.log</code>（记录实际端口）</dd>
+        </dl>
+        <p class="note"><code>serve.py</code> 只监听本机，默认 8766，空闲超时自毁；<code>preview.py</code> 监听局域网，手机同一 Wi-Fi 打开打印出的局域网地址。</p>
+      </li>
+    </ol>
+  </div>
+
+</section>
+
+<footer>
+  依据 <code>SOP/daily.md</code>、<code>README.md</code>、<code>src/data/README.md</code>、<code>scripts/README.md</code>、<code>CLAUDE.md</code> 整理。日期一律北京时间。
+</footer>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+(function () {
+  var fallback = document.getElementById('mermaid-fallback');
+  if (!window.mermaid) {
+    if (fallback) fallback.hidden = false;
+    return;
+  }
+  try {
+    window.mermaid.initialize({
+      startOnLoad: true,
+      theme: 'default',
+      securityLevel: 'loose',
+      flowchart: {
+        useMaxWidth: true,
+        htmlLabels: true,
+        curve: 'basis',
+        nodeSpacing: 34,
+        rankSpacing: 40,
+        padding: 8
+      },
+      themeVariables: {
+        fontFamily: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: '14px'
+      }
+    });
+  } catch (e) {
+    if (fallback) fallback.hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

@@ -35,29 +35,46 @@ X 列表 ──fetch──▶ raw JSON ──build──▶ 结构化（帖子 +
 几个设计上的取舍，决定了它为什么这么简单：
 
 - **只读**。脚本不发帖、不点赞、不改列表，所有操作都是 `GET`，删掉 token 也不会留下痕迹。
-- **判断不写进代码**。哪些该看、怎么归类、哪句该翻译，全在 `judge.json` 里用提示词描述；
+- **判断不写进代码**。哪些该看、怎么归类、哪句该翻译，全在 `src/config/judge.json` 里用提示词描述；
   改口味只改这个文件，不用碰代码。脚本里没有任何「打分」逻辑。
-- **中间产物全部落盘**。`tmp/runs/<日期>/<run_id>/` 里留着根筛输入、展开结果、内容计划，
-  任何一步出错都能单独重跑，不用从头抓。
+- **中间产物全部落盘**。`src/work/runs/<日期>/<run_id>/` 里留着补全文判断、根筛输入、展开结果、
+  内容计划、译文清单和进度板（`pipeline.json`），任何一步出错都能单独重跑，不用从头抓。
+- **判断与翻译分给子会话**。主会话只跑脚本、看状态和统计；每个判断阶段是独立子会话，
+  只通过落盘结论文件交接，下游不继承上游的推理过程。
 - **日报是一个 HTML 文件**。没有前后端分离、没有数据库，双击就能看，发到手机也能看。
 
 ## 快速开始
 
 ```bash
 cp .env.example .env        # 然后填入 TIKHUB_TOKEN，从 https://tikhub.io 获取
-python3 scripts/fetch.py    # 抓取，写到 data/raw/
-python3 scripts/build.py --date 2026-11-24   # 结构化，写到 data/structured/
-python3 scripts/prepare_digest.py --date 2026-11-24  # 切来源包，写 tmp/runs/<date>/<run_id>/
+python3 scripts/fetch.py    # 抓取，写到 src/data/raw/
+python3 scripts/build.py --date 2026-11-24   # 结构化，写到 src/data/structured/
+python3 scripts/prepare_digest.py --date 2026-11-24  # 切来源包，写 src/work/runs/<date>/<run_id>/
 ```
 
-然后按 `judge.json` 做判断：先按 `triage` 挑选正文不完整、需要补全文的根帖；有 ID 时补取并重跑 build / prepare，然后**回到 triage 重新粗筛**，直到没有新的待补 ID 才退出循环进入根筛（对每个来源包判 `continue|discard`，写 `root-decisions.json`），
-展开后再写内容计划 `content-plan.json`，由脚本组装成最终 digest，校验并渲染：
+然后按 `SOP/daily.md` §2 的串行子会话链做判断：补全文 → 根筛 → 内容计划 → 翻译，
+每一步只通过落盘文件交接。脚本负责骨架、清单、合并、校验与渲染：
 
 ```bash
-python3 scripts/assemble_digest.py --date 2026-11-24  # 组装 data/digest/<date>.json（原子写入）
+python3 scripts/pipeline.py init --date 2026-11-24
+
+# 子会话 A：补全文判断（写 triage.json；本轮无需补就 record --need ""）
+python3 scripts/triage.py record --date 2026-11-24 --need ""
+python3 scripts/prepare_digest.py --date 2026-11-24 --expand
+
+python3 scripts/plan_skeleton.py --date 2026-11-24
+# 子会话 B：根筛（root-decisions.json）；子会话 C：内容计划（content-plan.json）
+python3 scripts/assemble_digest.py --date 2026-11-24 --check-plan --no-translations
+
+python3 scripts/translations.py extract --date 2026-11-24
+# 子会话 D：翻译（translations.json）
+python3 scripts/translations.py merge --date 2026-11-24
+
+python3 scripts/assemble_digest.py --date 2026-11-24  # 组装 src/data/digest/<date>.json（原子写入）
 python3 scripts/validate_digest.py --date 2026-11-24
 python3 scripts/render.py --date 2026-11-24
 # → out/2026-11-24/2026-11-24.html 和同名 .md
+# 子会话 E：独立验收（acceptance.json）
 ```
 
 **日报模板边界**：输出 HTML/CSS/JS 统一由 `scripts/render.py` 固定生成，不要手改 `out/`
@@ -65,8 +82,8 @@ python3 scripts/render.py --date 2026-11-24
 只有用户明确要求改结构/样式时才动 `render.py`。固定的是模板与布局约定，卡片数量与
 显示分支由数据驱动，随 digest 变化。
 
-完整流程见 [SOP.md](SOP.md)，判断规则见 [judge.json](judge.json)，
-各文件字段见 [data/README.md](data/README.md)。
+完整流程见 [SOP/daily.md](SOP/daily.md)，判断规则见 [src/config/judge.json](src/config/judge.json)，
+各文件字段见 [src/data/README.md](src/data/README.md)。
 
 ## 看日报
 
@@ -103,7 +120,7 @@ python3 scripts/preview.py --open               # 顺手用本机浏览器打开
 | **TikHub token** | 写到项目根 `.env` 的 `TIKHUB_TOKEN=...`（`.env` 已在 `.gitignore` 里，不会被提交） |
 | **X 列表** | 改 `scripts/common.py` 的 `LIST_ID`，换成你自己的列表 id |
 
-选择性地，把 `judge.json` 的关注方向改成自己的口味——这一步可以等跑过一两次再调。
+选择性地，把 `src/config/judge.json` 的关注方向改成自己的口味——这一步可以等跑过一两次再调。
 
 ### 三种用法
 
@@ -122,33 +139,49 @@ python3 scripts/preview.py --open               # 顺手用本机浏览器打开
 你要接手这个仓库（x-digest），生成今天（北京时间）的 X 日报。
 
 开场先完整读三份文件，再动手：
-- SOP.md（作业规范，严格照做，不要自己发明步骤）
-- judge.json（triage / root_triage / select / interest 四段判断规则 + 关注方向）
-- data/README.md（structured / digest / state 的字段定义）
+- SOP/daily.md（作业规范，严格照做，不要自己发明步骤）
+- src/config/judge.json（triage / root_triage / select / interest 四段判断规则 + 关注方向）
+- src/data/README.md（structured / digest / state 的字段定义）
 
 硬性约束：
 1. 凭据在项目根 .env，不要打印、不要复制到任何其他文件。
 2. 临时文件只写项目内的 tmp/，绝对不要写 /tmp 或仓库外。
 3. 抓取和结构化必须用脚本；判断由你来做，不要在脚本里写启发式规则代替判断。
-4. 你只写 SOP 和 data/README.md 里定义的 content-plan.json 字段，最终 digest 由 assemble_digest.py 组装，不要自己写 digest、不要填 root_post_ids/post_ids/content_id。
-5. 同一天重跑不要覆盖当天主日报，渲染时用 --out <date>-<HHMM>。
+4. 你只写 SOP 和 src/data/README.md 里定义的 content-plan.json 字段，最终 digest 由 assemble_digest.py 组装，不要自己写 digest、不要填 root_post_ids/post_ids/content_id。
+5. 用户说「重新生成」就覆盖同日 digest 与 out/；说「测试」才隔离：assemble 用
+   `--digest-out src/work/renders/<date>/test-digest.json`，validate 用 `--digest` 指同一文件，
+   render 用 `XDIGEST_OUT=src/work/renders ... --out <date>-test`，不动正式数据。
 
-执行顺序：
+执行顺序（主会话只编排；判断、翻译、验收各起独立子会话，只交接落盘文件）：
 1. cd 到仓库根目录
 2. python3 scripts/fetch.py
 3. python3 scripts/build.py --date <今天>（默认与前一天原始 timeline 条目 id 跨天去重）
-4. python3 scripts/prepare_digest.py --date <今天>，读 run 目录 prepare.json 的根帖（只有根帖正文 + related_count）。
-5. 需要补全文时，按 triage 选正文不完整的根帖 ID 并写到 tmp/ids.txt。
-6. 如有 ID，运行 python3 scripts/fetch.py --date <今天> --expand-ids tmp/ids.txt，然后重跑 build 和 prepare，**回到第 5 步重新粗筛**；ids.txt 为空（或无新 ID）才退出循环进入第 7 步。
-7. 按 root_triage 对每个根帖判 continue/discard，写 run 目录 root-decisions.json（键是 root_post_id）。
-8. python3 scripts/prepare_digest.py --date <今天> --expand
-9. 读取 run 目录 expanded.json，按 select / interest 围绕同一事件/信息锚点聚合高度相关帖子、保留分歧，写 run 目录 content-plan.json。
-   非简体中文的来源帖必须给中文译文（繁体也算），不要用原文冒充译文。
-10. python3 scripts/assemble_digest.py --date <今天>，组装 data/digest/<今天>.json。
-11. 自检，必须输出退出码 0：
-   python3 scripts/validate_digest.py --date <今天>
-12. python3 scripts/render.py --date <今天>
-13. 起或复用本地页面服务：
+4. python3 scripts/prepare_digest.py --date <今天>；python3 scripts/pipeline.py init --date <今天>
+5. 起子会话 A 补全文：读 run 目录 prepare.json 的根帖，按 triage 用
+   python3 scripts/triage.py record --date <今天> --need id1,id2 留痕；
+   有待补就 python3 scripts/triage.py ids --date <今天>，
+   再 fetch.py --expand-ids tmp/ids.txt → build → prepare 重建，回子会话 A 复核；
+   某轮 --need "" 即结束。完成后 pipeline.py mark --stage triage --status done。
+6. python3 scripts/prepare_digest.py --date <今天> --expand
+7. 起子会话 B 根筛：按 root_triage 写 run 目录 root-decisions.json（键是 root_post_id）；
+   完成后 pipeline.py mark --stage root_triage --status done。
+8. python3 scripts/plan_skeleton.py --date <今天>（生成 plan-input.md 与草稿）
+9. 起子会话 C 内容计划：读 plan-input.md / content-plan.draft.json，按 select / interest
+   写 run 目录 content-plan.json（只写决策字段，不写译文）。
+   item 评价声明在 src/schema/item-labels.json，用户分类方向在 src/schema/user-categories.json；
+   脚本执行规则在 scripts/item_rules.py，写 plan 前先读前两个 schema。
+   自检：python3 scripts/assemble_digest.py --date <今天> --check-plan --no-translations
+10. python3 scripts/translations.py extract --date <今天>
+11. 起子会话 D 翻译：只翻 translate-targets.json 里的 tweet_id，写 translations.json；
+    简体中文和纯转推不在清单里，不要补翻、不要用原文冒充译文。
+12. python3 scripts/translations.py merge --date <今天>
+13. python3 scripts/assemble_digest.py --date <今天> --check-plan；
+    通过后再运行 python3 scripts/assemble_digest.py --date <今天>，组装 src/data/digest/<今天>.json。
+14. 自检，必须输出退出码 0：python3 scripts/validate_digest.py --date <今天>
+15. python3 scripts/render.py --date <今天>
+16. 起子会话 E 独立验收：读 validate 输出、渲染统计与 content-plan，写 acceptance.json；
+    FAIL 交回对应子会话重做，不跳过。
+17. 起或复用本地页面服务：
    - 先 curl -s "http://127.0.0.1:8766/" 有响应就复用；
    - 否则在项目根执行
      nohup python3 scripts/serve.py --date <今天> --no-open --idle-timeout 14400 > tmp/serve.log 2>&1 & disown
@@ -170,7 +203,7 @@ python3 scripts/preview.py --open               # 顺手用本机浏览器打开
 ```text
 执行 x-digest 每日流程（北京时间）。
 
-先读 SOP.md 和 judge.json，严格按流程执行，不要自己发明步骤。
+先读 SOP/daily.md 和 src/config/judge.json，严格按流程执行，不要自己发明步骤。
 临时文件只写项目内的 tmp/，不要写 /tmp。
 「今天」用北京时间现算，不要用昨天或写死的日期。
 
@@ -180,14 +213,18 @@ python3 scripts/preview.py --open               # 顺手用本机浏览器打开
 ```
 
 agent 跑完后，你只需要检查 `out/<date>/<date>.html` 和它回报的数字；
-如果判断口味不对，改 `judge.json` 重跑，不用改代码。
+如果判断口味不对，改 `src/config/judge.json` 重跑，不用改代码。
 
-### 接手的 agent 需要知道的两个坑
+### 接手的 agent 需要知道的三个坑
 
 - **跨天去重**：`build.py` 默认按「前一天原始 timeline 条目 id」去重，所以补跑历史日期时
   要加 `--no-dedupe-prev`，否则会把当天的帖子误当成重复项跳过。
-- **同日重跑**：不要覆盖当天主日报，`render.py` 用 `--out <date>-<HHMM>` 另存；
-  只有确认要替换时才不带 `--out`。
+- **同日重新生成 vs 测试**：用户说「重新生成」就直接覆盖同日 digest 与 `out/`；
+  说「测试」才写 `src/work/renders/`（assemble `--digest-out`、validate `--digest`、
+  `XDIGEST_OUT=src/work/renders` + `--out <date>-test`），不动正式数据。
+- **改完先回归**：动过脚本、模板或流程后，先跑
+  `python3 scripts/regress.py --date <最近有完整 run 的日期>`，用历史数据在隔离目录重走一遍，
+  HTML 正常再生成当天正式日报。
 
 ## 配置
 
@@ -236,20 +273,29 @@ agent 会自己读 SOP、跑脚本、做判断、渲染页面。你只需要在�
 |---|---|---|
 | `.env` 的 `TIKHUB_TOKEN` | ✅ | 唯一必需的凭据。也可用环境变量或 `~/.config/x-digest/tikhub.json` |
 | `scripts/common.py` 的 `LIST_ID` | ✅ | 要抓的 X 列表 id（不是用户名） |
-| `judge.json` | 建议 | 判断规则和关注方向，改成自己的口味后日报会明显更贴合 |
-| `data/state.json` | 自动 | 水位线，脚本维护，不要手改 |
+| `src/config/judge.json` | 建议 | 判断规则和关注方向，改成自己的口味后日报会明显更贴合 |
+| `src/data/state.json` | 自动 | 水位线，脚本维护，不要手改 |
 
 ## 目录
 
 ```
-scripts/     fetch / build / prepare_digest / assemble_digest / validate_digest / render / serve / preview / common
-data/        raw → structured → digest，外加 state
-tests/       单测（合成数据，不依赖真实数据文件）
-out/         生成的 HTML 和 Markdown，按日期分目录（git 忽略）
-tmp/         运行期临时文件（git 忽略，只保留说明；run 中间产物在 tmp/runs/<date>/<run_id>/）
-judge.json   AI 判断规则 + 关注方向
-SOP.md       作业规范
+scripts/         fetch / build / prepare_digest / assemble_digest / validate_digest / render / serve / preview / common
+src/data/        raw → structured → digest，外加 state
+src/config/      judge.json（AI 判断规则 + 关注方向）
+src/schema/      item-labels / user-categories
+src/work/runs/   每轮判断的中间产物（<date>/<run_id>/）
+src/docs/        研究资料与流程图
+src/backup/      历史备份
+tests/           单测（合成数据，不依赖真实数据文件）
+out/             正式日报 HTML 和 Markdown，按日期分目录（git 忽略）
+tmp/             一次性草稿与 serve 日志（git 忽略，只保留说明）
+SOP/daily.md     作业规范
 ```
+
+`tmp/` 会长期累积，定期执行 `python3 scripts/clean_tmp.py` 审计；确认后加
+`--apply --allow-real-tmp` 清理（默认保留最近 7 天；备份目录需额外加
+`--include-backups`）。完整策略和
+cron / launchd 示例见 `tmp/README.md`。
 
 ## 页面服务
 

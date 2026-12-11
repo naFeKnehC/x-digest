@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""抓取层：TikHub REST → data/raw/<date>/。
+"""抓取层：TikHub REST → src/data/raw/<date>/。
 
 只做一件事：把原始响应按页落盘。解析、清洗、判断都在 build.py 和 AI 那一层。
 

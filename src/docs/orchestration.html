@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>x-digest 日报编排：主会话 + 串行子会话</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f5f7fa;
+  --card: #ffffff;
+  --text: #1f2937;
+  --dim: #5b6577;
+  --border: #e2e8f0;
+  --code-bg: #f1f5f9;
+  --soft: #eef2f7;
+  --orch: #2563eb;
+  --judge: #7c3aed;
+  --script: #475569;
+  --gate: #b45309;
+  --ok: #0f766e;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115;
+    --card: #171a21;
+    --text: #e6e8ec;
+    --dim: #9aa1ab;
+    --border: #2a2f3a;
+    --code-bg: #1e2530;
+    --soft: #1c212b;
+    --orch: #60a5fa;
+    --judge: #a78bfa;
+    --script: #94a3b8;
+    --gate: #fbbf24;
+    --ok: #5eead4;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+html, body { max-width: 100%; overflow-x: hidden; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.68;
+}
+.wrap {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 34px 20px 64px;
+}
+header h1 {
+  margin: 0 0 8px;
+  font-size: clamp(23px, 5.6vw, 32px);
+  line-height: 1.28;
+  letter-spacing: .01em;
+}
+.eyebrow {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  letter-spacing: .08em;
+  color: var(--dim);
+  text-transform: uppercase;
+}
+.lede {
+  margin: 0;
+  color: var(--dim);
+  font-size: 14.5px;
+  max-width: 78ch;
+}
+.lede strong { color: var(--text); font-weight: 600; }
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 15px;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  white-space: nowrap;
+  border: 1px solid currentColor;
+}
+.badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.b-orch { color: var(--orch); }
+.b-judge { color: var(--judge); }
+.b-script { color: var(--script); }
+.b-gate { color: var(--gate); }
+.b-ok { color: var(--ok); }
+
+section { margin-top: 46px; }
+h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 6px;
+  font-size: clamp(19px, 4.6vw, 24px);
+  line-height: 1.3;
+}
+h2 .num {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: .68em;
+  font-weight: 600;
+  color: var(--dim);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 7px;
+}
+.sub {
+  margin: 0;
+  color: var(--dim);
+  font-size: 14px;
+  max-width: 82ch;
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.diagram {
+  padding: 18px 12px;
+  margin-top: 16px;
+  overflow: hidden;
+}
+.diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+pre.mermaid {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: center;
+  color: var(--dim);
+}
+.diagram.fallback pre.mermaid { text-align: left; }
+
+.diagram-note {
+  margin: 10px 2px 0;
+  color: var(--dim);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.roles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-top: 16px;
+}
+.role-card {
+  padding: 15px 17px 16px;
+  border-top: 3px solid var(--border);
+}
+.role-card.orch { border-top-color: var(--orch); }
+.role-card.judge { border-top-color: var(--judge); }
+.role-card.script { border-top-color: var(--script); }
+.role-card h3 {
+  margin: 0 0 2px;
+  font-size: 15.5px;
+}
+.role-card .who {
+  margin: 0 0 9px;
+  font-size: 12.5px;
+  color: var(--dim);
+  font-family: var(--mono);
+}
+.role-card ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.role-card li { margin: 3px 0; }
+.role-card li::marker { color: var(--dim); }
+
+h3.block-title {
+  margin: 26px 0 4px;
+  font-size: 16px;
+}
+
+.rtable-wrap { margin-top: 12px; }
+table.rtable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.rtable th,
+.rtable td {
+  text-align: left;
+  vertical-align: top;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.rtable th {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  color: var(--dim);
+  background: var(--soft);
+}
+.rtable tr:last-child td { border-bottom: 0; }
+.rtable code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--code-bg);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  margin-top: 16px;
+}
+.note {
+  padding: 15px 17px 16px;
+}
+.note.wide { grid-column: 1 / -1; }
+.note h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 7px;
+  font-size: 15px;
+}
+.note h3::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.note.loop h3::before { background: var(--judge); }
+.note.test h3::before { background: var(--gate); }
+.note.boundary h3::before { background: var(--orch); }
+.note p { margin: 0 0 8px; font-size: 13.5px; }
+.note p:last-child { margin-bottom: 0; }
+.note ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+}
+.note li { margin: 3px 0; }
+.note .path {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--code-bg);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+}
+
+pre.code {
+  margin: 9px 0 0;
+  padding: 12px 13px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 16px;
+  margin: 12px 2px 0;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.flow-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.flow-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  display: inline-block;
+}
+.sw-orch { background: #2563eb; }
+.sw-judge { background: #7c3aed; }
+.sw-script { background: #475569; }
+.sw-gate { background: #b45309; }
+.sw-end { background: #0f766e; }
+
+footer {
+  margin-top: 52px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 12.5px;
+}
+footer code {
+  font-family: var(--mono);
+  background: var(--code-bg);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+
+@media (max-width: 860px) {
+  .roles { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .notes { grid-template-columns: 1fr; }
+  .wrap { padding: 26px 14px 52px; }
+  .diagram { padding: 14px 6px; }
+}
+
+@media (max-width: 680px) {
+  .rtable-wrap { margin-top: 10px; }
+  .rtable thead { display: none; }
+  .rtable,
+  .rtable tbody,
+  .rtable tr,
+  .rtable td { display: block; width: 100%; }
+  .rtable tr {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    padding: 7px 11px;
+    margin-bottom: 10px;
+  }
+  .rtable td {
+    border: 0;
+    padding: 5px 0;
+  }
+  .rtable td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--dim);
+    margin-bottom: 2px;
+  }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <p class="eyebrow">x-digest · 每日日报 · 编排设计</p>
+  <h1>主会话编排 + 串行子会话</h1>
+  <p class="lede">
+    旧版把所有判断压在一个会话里，上下文噪音大；新版把<strong>判断、翻译、验收</strong>拆成独立子会话。
+    主会话只跑脚本、看状态、验收，<strong>不读正文全文</strong>，只读 <code>run/pipeline.json</code> 与脚本统计。
+    抓取、结构化、展开、组装、校验、渲染仍是脚本；是否补全文、根筛、内容计划、译文、验收结论只由子会话做。
+  </p>
+  <div class="legend">
+    <span class="badge b-orch">主会话：编排 / 验收</span>
+    <span class="badge b-script">脚本：搬运 / 校验</span>
+    <span class="badge b-judge">子会话 A–E：判断 / 翻译 / 验收</span>
+    <span class="badge b-gate">闸门：覆盖或退出码</span>
+  </div>
+</header>
+
+<!-- ============ 01 角色分层 ============ -->
+<section id="roles">
+  <h2><span class="num">01</span>角色分层</h2>
+  <p class="sub">
+    三层职责不交叉：主会话只决定「按什么顺序、派给谁、是否继续」，脚本只做确定性搬运和校验，
+    子会话只拿自己那一段输入做判断。子会话之间不直接对话，全部经由主会话与文件交接。
+  </p>
+
+  <div class="diagram card">
+    <pre class="mermaid">
+flowchart TB
+  O["主会话<br/>编排 · 看状态 · 验收"]
+  subgraph L2["子会话 A–E｜只做判断 · 串行"]
+    direction TB
+    A["A triage"] -.-> B["B root_triage"] -.-> C["C 内容计划"] -.-> D["D 翻译"] -.-> E["E 独立验收"]
+  end
+  S["脚本（确定性）<br/>fetch · build · prepare<br/>plan_skeleton · translations<br/>assemble · validate · render"]
+  O -->|"按序派发：只给输入文件路径"| L2
+  O -->|"执行命令：只收退出码与统计"| S
+  L2 ~~~ S
+  classDef orch fill:#2563eb,stroke:#1d4ed8,color:#ffffff
+  classDef judge fill:#7c3aed,stroke:#6d28d9,color:#ffffff
+  classDef script fill:#475569,stroke:#334155,color:#ffffff
+  class O orch
+  class A,B,C,D,E judge
+  class S script
+    </pre>
+  </div>
+
+  <div class="roles">
+    <article class="card role-card orch">
+      <h3>主会话</h3>
+      <p class="who">orchestrator · 编排 / 验收</p>
+      <ul>
+        <li>按 SOP 顺序跑脚本，检查退出码</li>
+        <li>按 A → B → C → D → E 串行派发子会话</li>
+        <li>只读 <span class="path">run/pipeline.json</span> 与 stdout 统计</li>
+        <li>只读 <span class="path">acceptance.json</span> 的结论</li>
+        <li>不读 structured / prepare / expanded 正文</li>
+        <li>不写译文、不替子会话做判断</li>
+      </ul>
+    </article>
+    <article class="card role-card script">
+      <h3>脚本</h3>
+      <p class="who">deterministic · 搬运 / 校验</p>
+      <ul>
+        <li><span class="path">fetch</span> / <span class="path">build</span> / <span class="path">prepare</span></li>
+        <li><span class="path">prepare --expand</span> / <span class="path">plan_skeleton.py</span></li>
+        <li><span class="path">translations.py extract / merge</span></li>
+        <li><span class="path">assemble</span> / <span class="path">validate_digest</span> / <span class="path">render</span></li>
+        <li>主会话 / 子会话用 <span class="path">pipeline.py mark</span> 更新阶段与计数</li>
+        <li>不替 AI 判断，不伪造翻译</li>
+      </ul>
+    </article>
+    <article class="card role-card judge">
+      <h3>子会话 A–E</h3>
+      <p class="who">judgment · 判断 / 翻译 / 验收</p>
+      <ul>
+        <li>每个子会话只读自己那一段输入</li>
+        <li>只读 <span class="path">judge.json</span> 对应段与 schema</li>
+        <li>只写自己的输出文件，不跨阶段改数据</li>
+        <li>串行启动，不复用上一阶段上下文</li>
+        <li>结论写文件，主会话只读统计与结论</li>
+      </ul>
+    </article>
+  </div>
+
+  <h3 class="block-title">子会话 A–E 的输入、输出与判断依据</h3>
+  <div class="rtable-wrap">
+    <table class="rtable">
+      <thead>
+        <tr>
+          <th>子会话</th>
+          <th>输入</th>
+          <th>输出</th>
+          <th>判断依据</th>
+          <th>闸门</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="子会话"><strong>A · triage</strong></td>
+          <td data-label="输入"><code>run/prepare.json</code></td>
+          <td data-label="输出"><code>run/triage.json</code></td>
+          <td data-label="判断依据"><code>judge.json#triage</code></td>
+          <td data-label="闸门">每轮 <code>need_expand</code> 留痕，最终为空</td>
+        </tr>
+        <tr>
+          <td data-label="子会话"><strong>B · root_triage</strong></td>
+          <td data-label="输入"><code>run/prepare.json</code></td>
+          <td data-label="输出"><code>run/root-decisions.json</code></td>
+          <td data-label="判断依据"><code>judge.json#root_triage</code></td>
+          <td data-label="闸门">root-decisions 覆盖每个根帖</td>
+        </tr>
+        <tr>
+          <td data-label="子会话"><strong>C · 内容计划</strong></td>
+          <td data-label="输入"><code>run/plan-input.md</code><br><code>run/content-plan.draft.json</code><br><code>src/schema/*</code></td>
+          <td data-label="输出"><code>run/content-plan.json</code><br>（不写译文）</td>
+          <td data-label="判断依据"><code>judge.json#select</code><br><code>judge.json#interest</code></td>
+          <td data-label="闸门">content-plan 通过 <code>--check-plan</code></td>
+        </tr>
+        <tr>
+          <td data-label="子会话"><strong>D · 翻译</strong></td>
+          <td data-label="输入"><code>run/translate-targets.json</code><br>只读，不读其他阶段文件</td>
+          <td data-label="输出"><code>run/translations.json</code></td>
+          <td data-label="判断依据">目标帖原文（<code>script != zh-hans</code>）</td>
+          <td data-label="闸门">translations 覆盖全部目标帖</td>
+        </tr>
+        <tr>
+          <td data-label="子会话"><strong>E · 独立验收</strong></td>
+          <td data-label="输入">digest 与 run 产物<br>验收条款</td>
+          <td data-label="输出"><code>run/acceptance.json</code></td>
+          <td data-label="判断依据">验收条款逐条核对</td>
+          <td data-label="闸门">结论 pass / fail + 理由</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ 02 串行流程 ============ -->
+<section id="flow">
+  <h2><span class="num">02</span>串行流程</h2>
+  <p class="sub">
+    主会话按 ① → ⑩ 推进。子会话之间没有并行：上一段产物落盘、闸门通过后，才把路径交给下一个子会话。
+    图中唯一的环是第 ③ 步「补全文复核」，其余箭头都是单向推进。
+  </p>
+
+  <div class="diagram card">
+    <pre class="mermaid">
+flowchart TD
+  M1["① 主会话 / 脚本 · 建 run<br/>fetch → build → prepare<br/>初始化 run/pipeline.json<br/>输出 run/prepare.json"]
+  A["② 子会话 A · triage<br/>读 run/prepare.json<br/>+ judge.json#triage<br/>输出 run/triage.json<br/>闸门：triage.json 覆盖"]
+  Q["③ 补全文复核<br/>有待补全文 ID？<br/>有 → fetch --expand-ids<br/>→ build → prepare<br/>→ 新起 triage 子会话复核"]
+  B["④ 子会话 B · root_triage<br/>读 run/prepare.json<br/>+ judge.json#root_triage<br/>输出 run/root-decisions.json<br/>闸门：root-decisions 覆盖"]
+  S2["⑤ 脚本 · 展开与骨架<br/>prepare --expand<br/>→ run/expanded.json<br/>plan_skeleton.py<br/>→ run/plan-input.md<br/>+ run/content-plan.draft.json"]
+  C["⑥ 子会话 C · 内容计划<br/>读 plan-input.md + draft<br/>+ judge.json#select / #interest<br/>+ src/schema/*<br/>输出 run/content-plan.json<br/>（不写译文）"]
+  S3["⑦ 脚本 · translations extract<br/>输出 run/translate-targets.json"]
+  D["⑧ 子会话 D · 翻译<br/>只读 run/translate-targets.json<br/>输出 run/translations.json<br/>闸门：translations 覆盖"]
+  T{"⑨ 测试模式？"}
+  subgraph ASSEMBLE["第 ⑨ 步 · 组装与渲染（二选一）"]
+    direction TB
+    S4["正式路径<br/>translations.py merge<br/>→ assemble --check-plan<br/>→ assemble<br/>→ validate_digest → render<br/>写 src/data/digest<br/>与 out/<br/>闸门：--check-plan 通过<br/>validate 退出码 0"]
+    S5["测试路径<br/>assemble --check-plan<br/>→ assemble --digest-out<br/>→ validate --digest<br/>→ render --digest<br/>写 src/work/renders/<br/>不覆盖 src/data/digest<br/>和 out/"]
+    S4 ~~~ S5
+  end
+  E2["⑩ 子会话 E · 独立验收<br/>读 digest / run 产物<br/>+ 验收条款<br/>输出 run/acceptance.json"]
+  END(["主会话只读 acceptance.json 结论 → 交付"])
+
+  M1 --> A --> Q
+  Q -->|"仍有 ID"| Q
+  Q -->|"无 / 补全"| B --> S2 --> C --> S3 --> D --> T
+  T -->|"否 · 正式"| S4 --> E2
+  T -->|"是 · 试跑"| S5 --> E2
+  E2 --> END
+  classDef orch fill:#2563eb,stroke:#1d4ed8,color:#ffffff
+  classDef judge fill:#7c3aed,stroke:#6d28d9,color:#ffffff
+  classDef script fill:#475569,stroke:#334155,color:#ffffff
+  classDef gate fill:#b45309,stroke:#92400e,color:#ffffff
+  classDef term fill:#0f766e,stroke:#115e59,color:#ffffff
+  class M1 orch
+  class A,B,C,D,E2 judge
+  class S2,S3,S4,S5 script
+  class Q,T gate
+  class END term
+    </pre>
+  </div>
+  <div class="flow-legend">
+    <span><i class="sw-orch"></i>主会话</span>
+    <span><i class="sw-judge"></i>子会话</span>
+    <span><i class="sw-script"></i>脚本</span>
+    <span><i class="sw-gate"></i>判断 / 闸门</span>
+    <span><i class="sw-end"></i>交付</span>
+  </div>
+  <p class="diagram-note">
+    第 ③ 步是全流程唯一的自循环：有待补 ID 才回到 fetch → build → prepare 并新起 triage 子会话复核；
+    没有新 ID 才进入根筛。第 ⑨ 步在此处分叉正式 / 测试，两条路径都汇入第 ⑩ 步独立验收。
+  </p>
+
+  <div class="notes">
+    <div class="note loop">
+      <h3>唯一自循环：补全文复核</h3>
+      <p>
+        triage 发现仍有帖子需要补全文时，主会话执行
+        <span class="path">fetch --expand-ids</span> →
+        <span class="path">build</span> →
+        <span class="path">prepare</span>，重建 <span class="path">run/prepare.json</span> 与 pipeline 状态，
+        然后<strong>新起一个 triage 子会话</strong>复核。
+      </p>
+      <p>
+        不复用上一轮子会话的上下文，避免上一轮判断影响复核结论；循环直到 triage 不再给出待补 ID，
+        才允许进入 root_triage。
+      </p>
+    </div>
+
+    <div class="note test">
+      <h3>测试模式分叉（第 ⑨ 步）</h3>
+      <p>
+        <strong>正式：</strong><span class="path">assemble</span> 写
+        <span class="path">src/data/digest/&lt;date&gt;.json</span>，
+        <span class="path">render</span> 写 <span class="path">out/&lt;date&gt;/</span>。
+      </p>
+      <p>
+        <strong>测试：</strong><span class="path">assemble --digest-out</span> 把 digest 写到
+        <span class="path">src/work/renders/</span>，
+        <span class="path">render --digest</span> 读这份试跑 digest 渲染，
+        <strong>不覆盖</strong> <span class="path">src/data/digest</span> 和 <span class="path">out/</span>。
+      </p>
+    </div>
+
+    <div class="note boundary wide">
+      <h3>主会话边界：不读全文，只读状态与统计</h3>
+      <p>
+        主会话的判断依据只有三样：<span class="path">run/pipeline.json</span>（阶段、产物路径、计数、退出码、下一步）、
+        脚本 stdout 的统计行、<span class="path">run/acceptance.json</span> 的结论。
+        正文、根筛理由、内容计划细节、译文全文都不进入主会话上下文；需要定位失败时，按 pipeline 的阶段回看对应子会话的产物路径，再决定重跑哪一段。
+      </p>
+      <pre class="code">{
+  "schema_version": "1",
+  "date": "2026-12-11",
+  "run_id": "&lt;run_id&gt;",
+  "updated_at": "2026-12-11T09:30:00+00:00",
+  "stages": {
+    "prepare": { "status": "done", "at": "…", "stats": { "roots": 42 } },
+    "triage": { "status": "done", "at": "…", "stats": { "rounds": 1, "expanded": 3 } },
+    "expand": { "status": "done" },
+    "root_triage": { "status": "running" }
+  }
+}</pre>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 验收点 ============ -->
+<section id="gates">
+  <h2><span class="num">03</span>验收点</h2>
+  <p class="sub">
+    五个闸门按顺序卡住流程；前一个不通过，不进入下一段。退出码不是 0 时如实报告，不用旧数据或半成品冒充当天结果。
+  </p>
+  <div class="rtable-wrap">
+    <table class="rtable">
+      <thead>
+        <tr>
+          <th>闸门</th>
+          <th>位置</th>
+          <th>通过条件</th>
+          <th>由谁检查</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="闸门">triage.json 每轮留痕</td>
+          <td data-label="位置">第 ② / ③ 步</td>
+          <td data-label="通过条件">每轮 <code>need_expand</code> 都写入 <code>triage.json</code>；最终一轮为空，没有漏判</td>
+          <td data-label="由谁检查">主会话看统计；A 子会话自检</td>
+        </tr>
+        <tr>
+          <td data-label="闸门">root-decisions 覆盖</td>
+          <td data-label="位置">第 ④ 步</td>
+          <td data-label="通过条件">每个来源包根帖都有 <code>continue</code> 或 <code>discard</code>，无缺失、无多余</td>
+          <td data-label="由谁检查">主会话看统计；脚本在展开前核对</td>
+        </tr>
+        <tr>
+          <td data-label="闸门">content-plan 通过 <code>--check-plan</code></td>
+          <td data-label="位置">第 ⑥ 步之后、第 ⑨ 步之前</td>
+          <td data-label="通过条件">C 子会话先用 <code>--check-plan --no-translations</code> 自检结构；merge 后再用完整 <code>--check-plan</code> 验证译文</td>
+          <td data-label="由谁检查">脚本闸门</td>
+        </tr>
+        <tr>
+          <td data-label="闸门">translations 覆盖</td>
+          <td data-label="位置">第 ⑧ 步</td>
+          <td data-label="通过条件">入选 / 暂留内容项里每个非简体、非纯转推帖都有译文；落选项不翻译；<code>tweet_id</code> 属于该内容项</td>
+          <td data-label="由谁检查">D 子会话自检；脚本 merge 时核对</td>
+        </tr>
+        <tr>
+          <td data-label="闸门">validate 退出码 0</td>
+          <td data-label="位置">第 ⑨ 步正式 / 测试路径</td>
+          <td data-label="通过条件">来源包稳定、根筛覆盖、展开一致、内容计划合法、digest 与重算一致、渲染构造正常</td>
+          <td data-label="由谁检查">脚本；E 子会话独立复核</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ 04 产物路径 ============ -->
+<section id="paths">
+  <h2><span class="num">04</span>产物路径</h2>
+  <p class="sub">
+    <code>run/</code> 是简写，实际为 <code>src/work/runs/&lt;date&gt;/&lt;run_id&gt;/</code>，同一轮复用同一个 run 目录。
+    所有判断产物都落在这个目录里，主会话与子会话只通过文件交接。
+  </p>
+  <div class="rtable-wrap">
+    <table class="rtable">
+      <thead>
+        <tr>
+          <th>路径</th>
+          <th>写入者</th>
+          <th>用途</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="路径"><code>run/pipeline.json</code></td>
+          <td data-label="写入者">主会话 / 脚本</td>
+          <td data-label="用途">唯一状态入口：阶段、产物、计数、退出码、下一步</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/prepare.json</code></td>
+          <td data-label="写入者">prepare</td>
+          <td data-label="用途">A triage 与 B root_triage 的输入（仅根帖正文 + related_count）</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/triage.json</code></td>
+          <td data-label="写入者">子会话 A</td>
+          <td data-label="用途">哪些帖子需要补全文</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/root-decisions.json</code></td>
+          <td data-label="写入者">子会话 B</td>
+          <td data-label="用途">每个来源包根帖 continue / discard</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/expanded.json</code></td>
+          <td data-label="写入者">prepare --expand</td>
+          <td data-label="用途">continue 包的根帖与关联帖完整内容</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/plan-input.md</code></td>
+          <td data-label="写入者">plan_skeleton.py</td>
+          <td data-label="用途">C 内容计划的主输入</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/content-plan.draft.json</code></td>
+          <td data-label="写入者">plan_skeleton.py</td>
+          <td data-label="用途">C 的参考骨架，ID 由 assemble 推导</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/content-plan.json</code></td>
+          <td data-label="写入者">子会话 C</td>
+          <td data-label="用途">内容计划：合并、分级、摘要、归类、排除原因（不写译文）</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/translate-targets.json</code></td>
+          <td data-label="写入者">translations.py extract</td>
+          <td data-label="用途">D 翻译的唯一输入</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/translations.json</code></td>
+          <td data-label="写入者">子会话 D</td>
+          <td data-label="用途">目标帖中文译文，merge 进 digest</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>run/acceptance.json</code></td>
+          <td data-label="写入者">子会话 E</td>
+          <td data-label="用途">独立验收结论 pass / fail 与理由</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>src/data/digest/&lt;date&gt;.json</code></td>
+          <td data-label="写入者">assemble（正式）</td>
+          <td data-label="用途">正式 digest，原子替换</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>out/&lt;date&gt;/</code></td>
+          <td data-label="写入者">render（正式）</td>
+          <td data-label="用途">正式 HTML / Markdown</td>
+        </tr>
+        <tr>
+          <td data-label="路径"><code>src/work/renders/</code></td>
+          <td data-label="写入者">assemble / render（测试）</td>
+          <td data-label="用途">试跑产物，不覆盖正式 digest 与 out/</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<footer>
+  单文件流程图 · x-digest 编排设计 · 规则以 <code>SOP/daily.md</code> 与 <code>src/config/judge.json</code> 为准。
+  只读数据，不发帖、不点赞、不改列表；日期一律北京时间。
+</footer>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+(function () {
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  var diagrams = Array.prototype.slice.call(document.querySelectorAll('.mermaid'));
+  var chain = Promise.resolve();
+
+  if (!window.mermaid) {
+    document.querySelectorAll('.diagram').forEach(function (el) {
+      el.classList.add('fallback');
+    });
+    return;
+  }
+
+  // 保存图定义原文，主题切换时重新渲染
+  diagrams.forEach(function (el) {
+    el.dataset.src = el.innerHTML;
+  });
+
+  function themeVars(dark) {
+    if (dark) {
+      return {
+        background: '#171a21',
+        primaryColor: '#1f2937',
+        primaryTextColor: '#e6e8ec',
+        primaryBorderColor: '#64748b',
+        lineColor: '#94a3b8',
+        secondaryColor: '#1e293b',
+        tertiaryColor: '#111827',
+        clusterBkg: '#171a21',
+        clusterBorder: '#2a2f3a',
+        edgeLabelBackground: '#171a21',
+        fontFamily: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+        fontSize: '14px'
+      };
+    }
+    return {
+      background: '#ffffff',
+      primaryColor: '#ffffff',
+      primaryTextColor: '#1f2937',
+      primaryBorderColor: '#cbd5e1',
+      lineColor: '#64748b',
+      secondaryColor: '#f8fafc',
+      tertiaryColor: '#f1f5f9',
+      clusterBkg: '#f8fafc',
+      clusterBorder: '#e2e8f0',
+      edgeLabelBackground: '#ffffff',
+      fontFamily: 'system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif',
+      fontSize: '14px'
+    };
+  }
+
+  function renderAll() {
+    var dark = mq.matches;
+    diagrams.forEach(function (el) {
+      el.removeAttribute('data-processed');
+      el.innerHTML = el.dataset.src;
+    });
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'base',
+      securityLevel: 'loose',
+      flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' },
+      themeVariables: themeVars(dark)
+    });
+    return mermaid.run({ querySelector: '.mermaid' });
+  }
+
+  function schedule() {
+    chain = chain.then(renderAll).catch(function (err) {
+      console.error('Mermaid render failed:', err);
+      document.querySelectorAll('.diagram').forEach(function (el) {
+        el.classList.add('fallback');
+      });
+    });
+  }
+
+  schedule();
+
+  var timer = null;
+  function onChange() {
+    clearTimeout(timer);
+    timer = setTimeout(schedule, 180);
+  }
+  if (mq.addEventListener) {
+    mq.addEventListener('change', onChange);
+  } else if (mq.addListener) {
+    mq.addListener(onChange);
+  }
+})();
+</script>
+</body>
+</html>

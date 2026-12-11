@@ -2,9 +2,9 @@
 """公共层：路径、JSON 读写、时间工具、state。
 
 存储全部是本地 JSON，没有数据库。三层数据：
-  data/raw/<date>/        1. 源数据（TikHub 原样响应）
-  data/structured/<date>.json  2. 结构化数据（清洗后的帖子）
-  data/digest/<date>.json      3. AI 判断结果（含翻译），渲染层的唯一数据源
+  src/data/raw/<date>/        1. 源数据（TikHub 原样响应）
+  src/data/structured/<date>.json  2. 结构化数据（清洗后的帖子）
+  src/data/digest/<date>.json      3. AI 判断结果（含翻译），渲染层的唯一数据源
 """
 from __future__ import annotations
 
@@ -15,12 +15,14 @@ import re
 from datetime import datetime, timedelta, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.environ.get("XDIGEST_DATA") or os.path.join(ROOT, "data")
+DATA_DIR = os.environ.get("XDIGEST_DATA") or os.path.join(ROOT, "src", "data")
 RAW_DIR = os.path.join(DATA_DIR, "raw")
 STRUCTURED_DIR = os.path.join(DATA_DIR, "structured")
 DIGEST_DIR = os.path.join(DATA_DIR, "digest")
 OUT_DIR = os.environ.get("XDIGEST_OUT") or os.path.join(ROOT, "out")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
+# run 中间产物目录，可用 XDIGEST_WORK 覆盖（测试与试跑隔离）
+WORK_DIR = os.environ.get("XDIGEST_WORK") or os.path.join(ROOT, "src", "work")
 
 LIST_ID = "2103886083142660364"
 TIKHUB_API = "https://api.tikhub.io"
@@ -184,12 +186,12 @@ def today_cst() -> str:
 
 
 def runs_dir(date: str) -> str:
-    """某天所有 run 的父目录：tmp/runs/<date>/。"""
-    return os.path.join(ROOT, "tmp", "runs", date)
+    """某天所有 run 的父目录：src/work/runs/<date>/。"""
+    return os.path.join(WORK_DIR, "runs", date)
 
 
 def run_dir(date: str, run_id: str) -> str:
-    """某次运行的独立中间产物目录：tmp/runs/<date>/<run_id>/。"""
+    """某次运行的独立中间产物目录：src/work/runs/<date>/<run_id>/。"""
     return os.path.join(runs_dir(date), run_id)
 
 

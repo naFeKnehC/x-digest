@@ -1,0 +1,64 @@
+{
+ "schema_version": 1,
+ "updated_at": "2026-12-08",
+ "note": "item 评价字段的机器可读声明。判别规则见 judge.json；合法性由 scripts/item_rules.py 执行，本文件不承担校验。selected 是 digest 派生字段，AI 不写。",
+ "fields": {
+  "selected": {
+   "type": "boolean",
+   "required": false,
+   "derived_by": "scripts/assemble_digest.py：tier=must/watch → true，其余 → false",
+   "write_in_content_plan": false
+  },
+  "tier": {
+   "type": "string",
+   "required": false,
+   "values": {
+    "must": "必看：当天最值得看，错过会后悔；视为入选",
+    "watch": "观察：值得看，进全部视图；视为入选",
+    "maybe": "可能有价值：暂留，不进必看和全部，单独进可能有价值视图；需 summary"
+   }
+  },
+  "category": {
+   "type": "string",
+   "required_when": "tier in (must, watch, maybe)",
+   "source": "schema/user-categories.json",
+   "policy": "优先命中用户方向；都不命中时允许 AI 自定义分类名；开放分类见 user-categories.json 的 allow_ai_defined",
+   "fallback": "其他"
+  },
+  "relevance": {
+   "type": "string",
+   "required": false,
+   "values": {
+    "high": "命中关注方向，进感兴趣视图"
+   }
+  },
+  "reason": {
+   "type": "string",
+   "required": false,
+   "required_when": "tier == null（落选项）；可省略，省略时页面显示未说明原因",
+   "form": "自由文本，下列六种作为推荐写法",
+   "examples": {
+    "纯情绪或玩梗，没有可用信息": "只有情绪、梗、表情，没有事实或观点",
+    "同一事件的重复表达，已由代表帖覆盖": "同一事件已有代表帖，这条重复",
+    "推广、引流或促销内容": "广告、返佣、折扣、邀请码、引流",
+    "个股交易细节，对非持仓者没有普适价值": "仓位或买卖点，对普通读者无用",
+    "闲聊或生活日常": "日常闲聊，不构成信息",
+    "片段或纯链接，信息量不足以单独成条": "碎片或纯链接，补全文也不值"
+   }
+  }
+ },
+ "enforced_by": "scripts/item_rules.py",
+ "rules": [
+  "根筛 discard 的包不进 content-plan/digest；它不是 item 状态，也不出现在「可能有价值」或「已排除」",
+  "selected 由 tier 派生，content-plan 不写；digest 里由脚本生成",
+  "tier=must/watch：summary、why、category 必填",
+  "tier=maybe：summary 必填；category 必填；reason 可选自由文本",
+  "tier 缺省（落选）：category 必填；reason 可选自由文本，省略时显示未说明原因",
+  "relevance 只能是 high 或缺省",
+  "group.item_ids 至少包含 2 个不同 plan_id",
+  "非简体中文且 type != retweet 的帖子必须有译文；译文不能等于原文；纯转推可沿用同 item 根帖译文"
+ ],
+ "groups": {
+  "min_distinct_items": 2
+ }
+}

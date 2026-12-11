@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""结构化层：data/raw/<date>/ → data/structured/<date>.json。
+"""结构化层：src/data/raw/<date>/ → src/data/structured/<date>.json。
 
 只做清洗、归一、帖子去重、引用/转推关系抽取与信息合并，不做打分、不做取舍——
 哪些值得看由 AI 在下一步判断。每条帖子保留头像、发帖人、原文（以及可用时的完整正文）。
 
-关系字段（在归一后的帖子上新增，见 data/README.md）：
+关系字段（在归一后的帖子上新增，见 src/data/README.md）：
   type      original / quote / retweet / unexpanded_target
   target_id 该帖子直接 quote/retweet 的目标 tweet_id，没有则为 null
   in_timeline  是否直接出现在列表时间线里（false 表示只作为别人的目标被发现）

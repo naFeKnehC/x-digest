@@ -2,18 +2,25 @@
 .env
 .secrets/
 
+# 本机技能链接（指向项目外目录，不随仓库分发）
+.agents/
+.claude/
+
 # 运行产物
 out/
 tmp/*
 !tmp/README.md
-data/raw/
-data/structured/
-data/digest/
-data/roster/
-data/state.json
+src/work/
+src/data/raw/
+src/data/structured/
+src/data/digest/
+src/data/roster/
+src/data/state.json
 
 # 备份与缓存
-_backup/
+src/backup/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .DS_Store

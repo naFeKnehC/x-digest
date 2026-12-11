@@ -1,0 +1,16 @@
+schema = 2
+name = "x-digest"
+version = "0.7.0"
+title = "X 日报编辑"
+description = "每天抓取 X 列表帖子，由 AI 子会话分步判断选摘，产出中文日报的本地 HTML 与 Markdown。"
+when = "需要生成或补跑某天的 X 日报、调节日报判断口味（judge.json）或排查抓取/渲染问题时。"
+
+[defaults]
+harness = "both"
+
+[workspace]
+default = "/Users/chenkefan/project/x-digest"
+dirs = ["out", "src/data", "src/work/runs", "src/docs", "src/config", "src/schema"]
+
+[deployments]
+paths = []

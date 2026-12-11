@@ -30,8 +30,8 @@ def mk_post(tweet_id, type="original", target_id=None, in_timeline=True, **kw):
         "text": f"text-{tweet_id}",
         "text_full": f"text-{tweet_id}",
         "truncated": False,
-        "lang": "en",
-        "script": "other",
+        "lang": "zh",
+        "script": "zh-hans",
                "type": type,
         "target_id": target_id,
         "in_timeline": in_timeline,
@@ -134,10 +134,10 @@ class AssembleTest(unittest.TestCase):
         s = self._graph()
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
             {"plan_id": "p2", "source_roots": ["C"],
-             "selected": True, "tier": "watch", "category": "研究与方法",
+             "tier": "watch", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
@@ -152,7 +152,7 @@ class AssembleTest(unittest.TestCase):
         s = self._graph()
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["C", "A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
@@ -170,7 +170,7 @@ class AssembleTest(unittest.TestCase):
         s = self._graph()
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
@@ -182,7 +182,7 @@ class AssembleTest(unittest.TestCase):
         decisions = {"A": "continue", "C": "discard"}
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["C"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, decisions, plan)
@@ -193,10 +193,10 @@ class AssembleTest(unittest.TestCase):
         s = self._graph()
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
             {"plan_id": "p2", "source_roots": ["A"],
-             "selected": True, "tier": "watch", "category": "研究与方法",
+             "tier": "watch", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
@@ -209,7 +209,7 @@ class AssembleTest(unittest.TestCase):
         decisions = {"A": "continue"}  # 漏 C
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, decisions, plan)
@@ -246,11 +246,11 @@ class AssembleTest(unittest.TestCase):
     def test_unknown_plan_fields_rejected(self):
         s = self._graph()
         plan = mk_plan([
-            {"plan_id": "p1", "source_roots": ["A"], "selected": True,
-             "tier": "must", "category": "研究与方法", "summary": "s", "why": "w",
+            {"plan_id": "p1", "source_roots": ["A"], 
+             "tier": "must", "category": "AI 最新资讯", "summary": "s", "why": "w",
              "post_ids": ["AI 手填 ID"]},
-            {"plan_id": "p2", "source_roots": ["C"], "selected": True,
-             "tier": "watch", "category": "研究与方法", "summary": "s", "why": "w"},
+            {"plan_id": "p2", "source_roots": ["C"], 
+             "tier": "watch", "category": "AI 最新资讯", "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
         self.assertIsNone(digest)
@@ -259,35 +259,34 @@ class AssembleTest(unittest.TestCase):
     def test_malformed_ids_are_reported_without_crashing(self):
         s = self._graph()
         plan = mk_plan([
-            {"plan_id": "p1", "source_roots": [["A"]], "selected": True,
-             "tier": "must", "category": "研究与方法", "summary": "s", "why": "w"},
-            {"plan_id": "p2", "source_roots": ["C"], "selected": True,
-             "tier": "watch", "category": "研究与方法", "summary": "s", "why": "w"},
+            {"plan_id": "p1", "source_roots": [["A"]], 
+             "tier": "must", "category": "AI 最新资讯", "summary": "s", "why": "w"},
+            {"plan_id": "p2", "source_roots": ["C"], 
+             "tier": "watch", "category": "AI 最新资讯", "summary": "s", "why": "w"},
         ])
         digest, errs = assemble_digest.assemble(s, self._decisions(), plan)
         self.assertIsNone(digest)
         self.assertTrue(any("source_roots" in e for e in errs))
 
-    def test_dropped_requires_reason_enum(self):
+    def test_dropped_reason_is_optional_free_text(self):
         s = self._graph()
         decisions = {"A": "continue", "C": "discard"}
         plan = mk_plan([
-            {"plan_id": "p1", "source_roots": ["A"], "selected": False},
+            {"plan_id": "p1", "source_roots": ["A"], "category": "其他"},
         ])
-        digest, errs = assemble_digest.assemble(s, decisions, plan)
-        self.assertIsNone(digest)
-        self.assertTrue(any("reason" in e for e in errs))
-        # 合法 reason 应通过
-        plan["items"][0]["reason"] = "闲聊或生活日常"
         digest, errs = assemble_digest.assemble(s, decisions, plan)
         self.assertEqual(errs, [])
         self.assertEqual(digest["items"][0]["selected"], False)
+        plan["items"][0]["reason"] = "闲聊或生活日常"
+        digest, errs = assemble_digest.assemble(s, decisions, plan)
+        self.assertEqual(errs, [])
+        self.assertEqual(digest["items"][0]["reason"], "闲聊或生活日常")
 
     def test_maybe_requires_summary(self):
         s = self._graph()
         decisions = {"A": "continue", "C": "discard"}
         plan = mk_plan([
-            {"plan_id": "p1", "source_roots": ["A"], "selected": False, "tier": "maybe"},
+            {"plan_id": "p1", "source_roots": ["A"], "tier": "maybe"},
         ])
         digest, errs = assemble_digest.assemble(s, decisions, plan)
         self.assertIsNone(digest)
@@ -298,7 +297,7 @@ class AssembleTest(unittest.TestCase):
         decisions = {"A": "continue", "C": "discard"}
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w",
              "translations": [{"tweet_id": "B", "text": "译文"}]},
         ])
@@ -315,10 +314,10 @@ class AssembleTest(unittest.TestCase):
         plan = mk_plan(
             [
                 {"plan_id": "p1", "source_roots": ["A"],
-                 "selected": True, "tier": "must", "category": "研究与方法",
+                 "tier": "must", "category": "AI 最新资讯",
                  "summary": "s", "why": "w"},
                 {"plan_id": "p2", "source_roots": ["C"],
-                 "selected": True, "tier": "watch", "category": "研究与方法",
+                 "tier": "watch", "category": "AI 最新资讯",
                  "summary": "s", "why": "w"},
             ],
             groups=[{"name": "主题", "summary": "整体总结", "item_ids": ["p1", "p2"]}],
@@ -333,10 +332,10 @@ class AssembleTest(unittest.TestCase):
         plan = mk_plan(
             [
                 {"plan_id": "p1", "source_roots": ["A"],
-                 "selected": True, "tier": "must", "category": "研究与方法",
+                 "tier": "must", "category": "AI 最新资讯",
                  "summary": "s", "why": "w"},
                 {"plan_id": "p2", "source_roots": ["C"],
-                 "selected": True, "tier": "watch", "category": "研究与方法",
+                 "tier": "watch", "category": "AI 最新资讯",
                  "summary": "s", "why": "w"},
             ],
             groups=[
@@ -352,10 +351,10 @@ class AssembleTest(unittest.TestCase):
         s = self._graph()
         plan = mk_plan([
             {"plan_id": "p1", "source_roots": ["A"],
-             "selected": True, "tier": "must", "category": "研究与方法",
+             "tier": "must", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
             {"plan_id": "p2", "source_roots": ["C"],
-             "selected": True, "tier": "watch", "category": "研究与方法",
+             "tier": "watch", "category": "AI 最新资讯",
              "summary": "s", "why": "w"},
         ])
         d1, _ = assemble_digest.assemble(s, self._decisions(), plan)
@@ -383,12 +382,13 @@ class VisibilityTest(unittest.TestCase):
             ],
             "items": [
                 {"content_id": "c-R1", "root_post_ids": ["R1"], "post_ids": ["R1", "R1a"],
-                 "selected": True, "tier": "must", "category": "模型与能力",
+                 "selected": True, "tier": "must", "category": "AI 最新资讯",
                  "summary": "s1", "why": "w1"},
                 {"content_id": "c-R2", "root_post_ids": ["R2"], "post_ids": ["R2", "R2a"],
-                 "selected": False, "tier": "maybe", "summary": "s2"},
+                 "selected": False, "tier": "maybe", "category": "AI 最新资讯",
+                 "summary": "s2"},
                 {"content_id": "c-R3", "root_post_ids": ["R3"], "post_ids": ["R3"],
-                 "selected": False, "reason": "闲聊或生活日常"},
+                 "selected": False, "category": "其他", "reason": "闲聊或生活日常"},
             ],
         }
         return mk_structured(list(posts.values())), digest
@@ -564,7 +564,7 @@ class SourceTreeTest(unittest.TestCase):
             "items": [{
                 "content_id": "c-R1", "root_post_ids": ["R1", "R2"],
                 "post_ids": ["R1", "R2", "Q1", "RT1"],
-                "selected": True, "tier": "must", "category": "工作流与产品",
+                "tier": "must", "category": "工作流与产品",
                 "summary": "s", "why": "w",
                 "translations": [{"tweet_id": "R1", "text": "官方译文"}],
             }],
@@ -595,10 +595,10 @@ class GroupSemanticTest(unittest.TestCase):
 
     def _two_items(self):
         return [
-            {"plan_id": "p1", "source_roots": ["A"], "selected": True,
-             "tier": "must", "category": "研究与方法", "summary": "s", "why": "w"},
-            {"plan_id": "p2", "source_roots": ["C"], "selected": True,
-             "tier": "watch", "category": "研究与方法", "summary": "s", "why": "w"},
+            {"plan_id": "p1", "source_roots": ["A"], 
+             "tier": "must", "category": "AI 最新资讯", "summary": "s", "why": "w"},
+            {"plan_id": "p2", "source_roots": ["C"], 
+             "tier": "watch", "category": "AI 最新资讯", "summary": "s", "why": "w"},
         ]
 
     def test_single_item_group_rejected(self):

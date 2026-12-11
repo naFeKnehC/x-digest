@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""digest 准备层：data/structured/<date>.json → 来源包（根帖 = 最深已知终端）。
+"""digest 准备层：src/data/structured/<date>.json → 来源包（根帖 = 最深已知终端）。
 
 structured 里帖子是平级实体，关系靠 `type` / `target_id` 表达。`target_id` 表示该帖子
 直接 quote/retweet 的**目标**。因此关系方向是「帖子 → 目标」，而不是「时间线 → 引用者」。
@@ -15,7 +15,7 @@ structured 里帖子是平级实体，关系靠 `type` / `target_id` 表达。`t
   - 环：取环中最小 tweet_id 为锚，整环归该锚所在的包，并在顶层 `warnings` 提示异常。
   - 全部 structured posts 恰好被覆盖一次：不漏、不重复。生成与输入顺序无关，不用时间戳。
 
-两个输出阶段，中间产物写入 `tmp/runs/<date>/<run_id>/`：
+两个输出阶段，中间产物写入 `src/work/runs/<date>/<run_id>/`：
   - 默认：写 `prepare.json`（根筛输入）。每包含 root 正文、root_hint 与 `related_count`
     （仅关联数量，**不含关联帖 ID 清单**），供根筛逐个判 continue/discard。
   - `--expand`：读同 run 目录 `root-decisions.json` 的 decisions（root_post_id → continue|discard），

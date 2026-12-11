@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """分类体系回归：新枚举、分类标签、分类筛选/分组、历史 digest 兼容。
 
-全部在内存里合成数据；最后一条会遍历 data/digest/ 真实历史日期，缺文件则跳过。
+全部在内存里合成数据；最后一条会遍历 src/data/digest/ 真实历史日期，缺文件则跳过。
 用法:
   python3 -m unittest tests.test_category -v
 """
@@ -18,7 +18,7 @@ import assemble_digest  # noqa: E402
 import common  # noqa: E402
 import render  # noqa: E402
 
-NEW_CATEGORIES = ("模型与能力", "编码工具与技巧", "AI 工作流与自动化", "产品与行业动态")
+USER_CATEGORIES = ("AI 工作流", "AI 最新资讯", "交易")
 
 
 def mk_post(tweet_id):
@@ -41,13 +41,12 @@ def mk_plan(items):
     return {"schema_version": "2", "date": "2026-12-04", "brief": "导读", "items": items}
 
 
-def mk_item(pid, root, category, selected=True, tier="watch"):
-    it = {"plan_id": pid, "source_roots": [root], "selected": selected,
+def mk_item(pid, root, category, tier="watch"):
+    it = {"plan_id": pid, "source_roots": [root], "category": category,
           "summary": "一句话总结"}
-    if selected:
-        it.update({"tier": tier, "why": "值得看", "category": category})
-    else:
-        it.update({"tier": "maybe", "category": category})
+    if tier:
+        it["tier"] = tier
+        it["why"] = "值得看"
     return it
 
 
@@ -58,52 +57,43 @@ def assemble(posts, items):
 
 
 class EnumTest(unittest.TestCase):
-    def test_three_new_categories_are_first_class(self):
-        for cat in NEW_CATEGORIES:
-            self.assertIn(cat, assemble_digest.CATEGORIES)
+    def test_user_categories_are_first_class(self):
+        for cat in USER_CATEGORIES:
             self.assertIn(cat, render.CATEGORY_ORDER)
 
-    def test_old_mixed_category_is_not_in_new_enum(self):
-        self.assertNotIn("工作流与产品", assemble_digest.CATEGORIES)
-        self.assertNotIn("工作流与产品", render.CATEGORY_ORDER)
-        self.assertIn("工作流与产品", assemble_digest.LEGACY_CATEGORIES)
-        self.assertIn("工作流与产品", render.LEGACY_CATEGORY_ORDER)
-
-    def test_new_categories_accepted_by_assemble(self):
+    def test_user_categories_accepted_by_assemble(self):
         posts = [mk_post("A")]
-        digest, errs = assemble(posts, [mk_item("p1", "A", "编码工具与技巧")])
+        digest, errs = assemble(posts, [mk_item("p1", "A", "AI 工作流")])
         self.assertEqual(errs, [])
-        self.assertEqual(digest["items"][0]["category"], "编码工具与技巧")
+        self.assertEqual(digest["items"][0]["category"], "AI 工作流")
 
-    def test_unknown_category_rejected(self):
+    def test_open_category_accepted(self):
         posts = [mk_post("A")]
-        _, errs = assemble(posts, [mk_item("p1", "A", "随便编一个")])
+        digest, errs = assemble(posts, [mk_item("p1", "A", "自定分类")])
+        self.assertEqual(errs, [])
+        self.assertEqual(digest["items"][0]["category"], "自定分类")
+
+    def test_malformed_category_rejected(self):
+        """开放分类只校验形状，不固定语义。"""
+        posts = [mk_post("A")]
+        digest, errs = assemble(posts, [mk_item("p1", "A", "坏<分类>")])
+        self.assertIsNone(digest)
         self.assertTrue(any("category 非法" in e for e in errs), errs)
-
-    def test_legacy_category_still_assembles(self):
-        """历史 run 目录的 plan 仍用旧分类：不能因此校验失败。"""
-        posts = [mk_post("A")]
-        plan = mk_plan([mk_item("p1", "A", "工作流与产品")])
-        structured = mk_structured(posts)
-        digest, errs = assemble_digest.assemble(
-            structured, {"A": "continue"}, plan)
-        self.assertEqual(errs, [])
-        self.assertEqual(digest["items"][0]["category"], "工作流与产品")
-        self.assertEqual(assemble_digest.legacy_categories(plan), ["工作流与产品"])
 
 
 class OrderTest(unittest.TestCase):
-    def test_known_order_first_unknown_kept(self):
+    def test_user_order_first_unknown_kept(self):
         by_cat = {"其他": [1], "工作流与产品": [2], "模型与能力": [3], "未来新类": [4, 4, 4]}
         ordered = [cat for cat, _ in render.order_categories(by_cat)]
-        self.assertEqual(ordered, ["模型与能力", "其他", "工作流与产品", "未来新类"])
+        self.assertEqual(ordered[-1], "其他")
+        self.assertEqual(set(ordered[:-1]), {"工作流与产品", "模型与能力", "未来新类"})
 
     def test_legacy_category_not_dropped(self):
         by_cat = {"工作流与产品": [1, 2]}
         self.assertEqual(render.order_categories(by_cat), [("工作流与产品", [1, 2])])
 
 
-def _content_card(tweet_id="A", category="模型与能力", selected=True, tier="must",
+def _content_card(tweet_id="A", category="AI 最新资讯", selected=True, tier="must",
                   relevance=""):
     posts = {tweet_id: mk_post(tweet_id)}
     item = {"content_id": f"c-{tweet_id}", "root_post_ids": [tweet_id],
@@ -130,11 +120,11 @@ def _vm(blocks_by_cat, mine=None, excluded=None):
 
 class PageTest(unittest.TestCase):
     def setUp(self):
-        self.a = _content_card("A", "模型与能力")
-        self.b = _content_card("B", "编码工具与技巧")
+        self.a = _content_card("A", "AI 最新资讯")
+        self.b = _content_card("B", "AI 工作流")
         self.x = _content_card("X", "工作流与产品")
-        self.html = render.render_html(_vm({"模型与能力": [self.a],
-                                            "编码工具与技巧": [self.b],
+        self.html = render.render_html(_vm({"AI 最新资讯": [self.a],
+                                            "AI 工作流": [self.b],
                                             "工作流与产品": [self.x]},
                                            mine=[self.a]))
 
@@ -153,7 +143,7 @@ class PageTest(unittest.TestCase):
 
     def test_all_view_groups_wrapped_by_category(self):
         secs = re.findall(r'<div class="cat-section" data-cat="([^"]+)">', self.html)
-        self.assertEqual(secs, ["模型与能力", "编码工具与技巧", "工作流与产品"])
+        self.assertEqual(secs, ["AI 工作流", "AI 最新资讯", "工作流与产品"])
         for i in range(3):
             self.assertIn(f'id="cat-{i}"', self.html)
 
@@ -161,9 +151,9 @@ class PageTest(unittest.TestCase):
         chips = re.findall(r'<button class="cat-chip[^"]*" type="button" '
                            r'data-cat-filter="([^"]*)">(.*?)</button>', self.html)
         self.assertEqual([c for c, _ in chips],
-                         ["", "模型与能力", "编码工具与技巧", "工作流与产品"])
+                         ["", "AI 工作流", "AI 最新资讯", "工作流与产品"])
         # 计数按内容块去重：同一张卡在「感兴趣」和「全部」各出现一次，只算一次
-        self.assertEqual(re.sub(r"<[^>]+>", "", chips[1][1]), "模型与能力1")
+        self.assertEqual(re.sub(r"<[^>]+>", "", chips[1][1]), "AI 工作流1")
 
     def test_each_view_has_empty_hint(self):
         self.assertEqual(self.html.count('class="cat-empty"'), 5)
@@ -174,10 +164,10 @@ class PageTest(unittest.TestCase):
         self.assertIn("data-cat-filter", render.HTML_SCRIPT)
 
     def test_collect_categories_dedupes_across_views(self):
-        vm = _vm({"模型与能力": [self.a]}, mine=[self.a, self.b])
+        vm = _vm({"AI 最新资讯": [self.a]}, mine=[self.a, self.b])
         cats = dict(render.collect_categories(vm))
-        self.assertEqual(cats["模型与能力"], 1)
-        self.assertEqual(cats["编码工具与技巧"], 1)
+        self.assertEqual(cats["AI 最新资讯"], 1)
+        self.assertEqual(cats["AI 工作流"], 1)
 
 
 class HistoryCompatTest(unittest.TestCase):
@@ -187,7 +177,7 @@ class HistoryCompatTest(unittest.TestCase):
         dates = sorted(f[:-5] for f in os.listdir(common.DIGEST_DIR)
                        if f.endswith(".json")) if os.path.isdir(common.DIGEST_DIR) else []
         if not dates:
-            self.skipTest("没有 data/digest 历史数据")
+            self.skipTest("没有 src/data/digest 历史数据")
         for date in dates:
             structured = common.load_json(common.structured_path(date))
             digest = common.load_json(common.digest_path(date))

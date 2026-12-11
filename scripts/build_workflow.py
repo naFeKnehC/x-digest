@@ -2,6 +2,7 @@
 """把 workflow.mmd 预渲染为浅色 / 深色两版 SVG，并注入 workflow.html。
 
 - 只依赖标准库和 npx（临时调用 @mermaid-js/mermaid-cli）。
+- 可用 MMDC_BIN 指定离线 mermaid-cli 入口（src/cli.js 或可执行文件），避免联网安装。
 - 生成结果直接内联进 HTML，运行时不加载 mermaid.js 或任何外部资源。
 - 注入范围限定在 <!-- FLOW_SVG_START --> / <!-- FLOW_SVG_END --> 之间。
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,13 +24,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MMD_PATH = ROOT / "workflow.mmd"
-HTML_PATH = ROOT / "workflow.html"
+MMD_PATH = ROOT / "src" / "docs" / "workflow.mmd"
+HTML_PATH = ROOT / "src" / "docs" / "workflow.html"
 
 START = "<!-- FLOW_SVG_START -->"
 END = "<!-- FLOW_SVG_END -->"
 
 MMDC_PACKAGE = "@mermaid-js/mermaid-cli@12.2.0"
+MMDC_ENV = "MMDC_BIN"
 FONT_FAMILY = "PingFang SC, Microsoft YaHei, sans-serif"
 
 LIGHT_THEME = {
@@ -111,10 +114,13 @@ def render_svg(mmd_text: str, theme: dict, tag: str, workdir: Path) -> str:
         encoding="utf-8",
     )
 
-    cmd = [
-        "npx",
-        "--yes",
-        MMDC_PACKAGE,
+    mmdc_bin = os.environ.get(MMDC_ENV)
+    if mmdc_bin:
+        mmdc_bin = os.path.expanduser(mmdc_bin)
+        cmd = ["node", mmdc_bin] if mmdc_bin.endswith((".js", ".cjs", ".mjs")) else [mmdc_bin]
+    else:
+        cmd = ["npx", "--yes", MMDC_PACKAGE]
+    cmd += [
         "-i",
         str(mmd_path),
         "-o",
@@ -246,7 +252,7 @@ def check_legend(html: str) -> None:
             "图例颜色与 classDef 不一致："
             f"图例 {sorted(swatches)}，classDef {sorted(class_colors)}"
         )
-    for layer in ("data/raw/", "data/structured/", "data/digest/", "out/"):
+    for layer in ("src/data/raw/", "src/data/structured/", "src/data/digest/", "out/"):
         if layer not in legend.group(1):
             die(f"图例缺少数据流说明中的 {layer}")
 
@@ -259,6 +265,45 @@ def check_panel(html: str) -> None:
         die("说明面板不应再调用 scrollIntoView（会滚动带走流程图）")
     if "max-height: 70vh" not in html or "left: 0" not in html:
         die("缺少移动端全宽底部抽屉样式")
+
+
+def check_io_contract(mmd: str, html: str) -> None:
+    """每个脚本 / AI 节点必须标出读和写；每个说明模板必须有输入和产出。"""
+    node_kinds: dict[str, str] = {}
+    for match in re.finditer(r"^\s*class\s+([^\n]+?)\s+(script|ai)\s*$", mmd, re.M):
+        for node in match.group(1).split(","):
+            node_kinds[node.strip()] = match.group(2)
+
+    labels = {
+        match.group(1): match.group(2)
+        for match in re.finditer(r'^\s*(n\d+(?:a|b)?)\["(.*?)"\]', mmd, re.M)
+    }
+    missing_nodes = sorted(set(node_kinds) - set(labels))
+    if missing_nodes:
+        die(f"节点标签缺少读写说明：{', '.join(missing_nodes)}")
+    for node, kind in sorted(node_kinds.items()):
+        label = labels[node]
+        if "读" not in label or "写" not in label:
+            die(f"{kind} 节点 {node} 的标签必须同时写出「读」和「写」的文件")
+
+    for node in DETAIL_NODES:
+        match = re.search(
+            rf'<template id="tpl-{node}">(.*?)</template>', html, re.S
+        )
+        if not match:
+            continue
+        body = match.group(1)
+        if not ("输入" in body or "读" in body):
+            die(f"说明模板 tpl-{node} 缺少「输入」")
+        if not ("产出" in body or "写" in body):
+            die(f"说明模板 tpl-{node} 缺少「产出」")
+
+    if "--check-plan" not in labels.get("n9", ""):
+        die("节点 n9 的标签缺少 --check-plan 说明")
+    if "--check-plan" not in re.search(
+        r'<template id="tpl-n9">(.*?)</template>', html, re.S
+    ).group(1):
+        die("说明模板 tpl-n9 缺少 --check-plan 说明")
 
 
 def check_html(html: str) -> None:
@@ -299,6 +344,7 @@ def check_html(html: str) -> None:
 
     check_legend(html)
     check_panel(html)
+    check_io_contract(MMD_PATH.read_text(encoding="utf-8"), html)
 
     # 只允许 SVG 命名空间等非请求 URL
     allowed = ("http://www.w3.org/",)
@@ -324,8 +370,8 @@ def main() -> None:
         check_html(html)
         return
 
-    if shutil.which("npx") is None:
-        die("未找到 npx，请先安装 Node.js（脚本通过 npx 调用 mermaid-cli）")
+    if not os.environ.get(MMDC_ENV) and shutil.which("npx") is None:
+        die(f"未找到 npx，请先安装 Node.js，或用 {MMDC_ENV} 指定离线 mermaid-cli")
     if not MMD_PATH.exists():
         die(f"未找到 {MMD_PATH}")
 

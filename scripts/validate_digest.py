@@ -9,12 +9,13 @@
   3. 展开包（expanded.json，可选）：含且仅含 continue 包，无弃包/跨包混入。
   4. 内容计划（content-plan.json）：结构合法 + 来源包归属（每个 continue 根恰好一次、
      弃包/未知根禁止混入）。
-  5. digest（data/digest/<date>.json）：新内容包结构必须与 assemble 重算结果逐字段一致；
+  5. digest（src/data/digest/<date>.json）：新内容包结构必须与 assemble 重算结果逐字段一致；
      老版单帖结构仍可校验（走 check_legacy_digest）。
   6. 渲染：render.build_view 对新/老 digest 都能构造不抛异常。
 
 用法:
-  python3 scripts/validate_digest.py --date 2026-12-01 [--run <run_id>] [--quiet]
+  python3 scripts/validate_digest.py --date 2026-12-01 [--run <run_id>]
+                                     [--digest <path>] [--plan <path>] [--quiet]
 退出码：0 = 全过；1 = 有 FAIL；2 = 缺关键输入（structured / digest）。
 
 缺文件或错结构一律记为 FAIL（非零退出），不靠错误文案里的「缺少/跳过」字样来决定
@@ -31,6 +32,7 @@ import common  # noqa: E402
 import prepare_digest  # noqa: E402
 import assemble_digest  # noqa: E402
 import render  # noqa: E402
+import item_rules  # noqa: E402
 
 CHECK_NAMES = {
     "prepare": "来源包",
@@ -166,7 +168,7 @@ def check_plan(structured: dict, decisions: dict | None, plan: dict | None) -> l
 def check_digest(structured: dict, digest: dict | None, decisions: dict | None,
                  plan: dict | None) -> list[str]:
     if digest is None:
-        return ["缺少 digest（data/digest/<date>.json）"]
+        return ["缺少 digest（src/data/digest/<date>.json）"]
     if is_content_digest(digest):
         return check_content_digest(structured, digest, decisions, plan)
     return check_legacy_digest(structured, digest)
@@ -182,7 +184,14 @@ def check_content_digest(structured: dict, digest: dict, decisions: dict | None,
     expected, errs = assemble_digest.assemble(structured, decisions, plan)
     if errs:
         return [f"内容计划校验失败：{errs[0]}"] + [f"  - {e}" for e in errs[1:]]
-    return [] if expected == digest else ["digest 与 assemble 重算结果不一致（字段或 ID 被改动）"]
+    if expected != digest:
+        return ["digest 与 assemble 重算结果不一致（字段或 ID 被改动）"]
+    shape = []
+    for item in digest.get("items") or []:
+        message = item_rules.category_error(item.get("category"))
+        if message:
+            shape.append(f"{item.get('content_id')} 的 category 非法：{message}")
+    return shape
 
 
 def check_legacy_digest(structured: dict, digest: dict) -> list[str]:
@@ -229,16 +238,25 @@ def resolve_run_id(date: str, args) -> str | None:
     return common.current_run_id(date)
 
 
-def run(date: str, run_id: str | None = None) -> tuple[int, list[str]]:
+def run(date: str, run_id: str | None = None, *,
+        digest_file: str | None = None,
+        plan_file: str | None = None) -> tuple[int, list[str]]:
+    """校验指定日期的数据链。
+
+    `digest_file` 可指向测试产物（src/work/renders/），默认 src/data/digest/<date>.json；
+    `plan_file` 可指向测试内容计划，默认 run 目录的 content-plan.json。
+    """
     lines: list[str] = []
     structured = common.load_json(common.structured_path(date))
     if not structured:
         lines.append(f"[FAIL] 缺 structured：{common.structured_path(date)}（先跑 build.py）")
         return 2, lines
 
-    digest = common.load_json(common.digest_path(date))
+    digest_path = os.path.abspath(digest_file) if digest_file \
+        else common.digest_path(date)
+    digest = common.load_json(digest_path)
     if not digest:
-        lines.append(f"[FAIL] 缺 digest：{common.digest_path(date)}")
+        lines.append(f"[FAIL] 缺 digest：{digest_path}")
         return 2, lines
 
     content = is_content_digest(digest)
@@ -249,7 +267,8 @@ def run(date: str, run_id: str | None = None) -> tuple[int, list[str]]:
         prepared = common.load_json(os.path.join(rdir, "prepare.json"))
         decisions_data = common.load_json(os.path.join(rdir, "root-decisions.json"))
         expanded = common.load_json(os.path.join(rdir, "expanded.json"))
-        plan = common.load_json(os.path.join(rdir, "content-plan.json"))
+        plan = common.load_json(os.path.abspath(plan_file) if plan_file
+                                else os.path.join(rdir, "content-plan.json"))
         decisions = (decisions_data or {}).get("decisions") \
             if isinstance(decisions_data, dict) else None
     else:
@@ -288,9 +307,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default=common.today_cst())
     ap.add_argument("--run", default=None, help="复用指定 run_id（默认 latest/current）")
+    ap.add_argument("--digest", default=None,
+                    help="指定 digest 文件（默认 src/data/digest/<date>.json）")
+    ap.add_argument("--plan", default=None,
+                    help="指定内容计划文件（默认 run 目录的 content-plan.json）")
     ap.add_argument("--quiet", action="store_true", help="只打印 FAIL")
     args = ap.parse_args()
-    code, lines = run(args.date, resolve_run_id(args.date, args))
+    code, lines = run(args.date, resolve_run_id(args.date, args),
+                      digest_file=args.digest, plan_file=args.plan)
     for line in lines:
         if args.quiet and not line.startswith("[FAIL]"):
             continue

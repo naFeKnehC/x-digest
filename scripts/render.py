@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""渲染层：data/structured + data/digest → out/<date>/<date>.html|.md。
+"""渲染层：src/data/structured + src/data/digest → out/<date>/<date>.html|.md。
 
 卡片只展示：头像、发帖人、时间、中文摘要、中文正文（有翻译时）、为什么值得看。
 不再重复展示「中文翻译」标签和英文原文。
@@ -19,12 +19,13 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import item_rules  # noqa: E402
 
-CATEGORY_ORDER = ["模型与能力", "编码工具与技巧", "AI 工作流与自动化", "产品与行业动态",
-                  "研究与方法", "市场观察", "人事与组织", "安全", "基建与平台",
-                  "AI 官方速览", "其他"]
-# 历史 digest 里的旧分类：不在新枚举里，但重渲染时仍要显示、排在固定位置、不能丢内容
-LEGACY_CATEGORY_ORDER = ["工作流与产品"]
+CATEGORY_ORDER = list(item_rules.USER_CATEGORY_ORDER)
+# 历史 digest 里的旧分类：只用于重渲染展示，不参与新计划校验
+LEGACY_CATEGORY_ORDER = ["模型与能力", "编码工具与技巧", "AI 工作流与自动化",
+                         "产品与行业动态", "研究与方法", "市场观察", "人事与组织",
+                         "安全", "基建与平台", "AI 官方速览", "工作流与产品"]
 TIER_LABEL = {"must": "必看", "watch": "观察", "maybe": "可能有价值"}
 NO_TEXT_LANGS = {"zxx", "art", "qst"}
 SHORT_POST_MAX = 90     # 短于这个字数就是「一眼能读完」，不给总结只放原文
@@ -86,6 +87,12 @@ section.view.on{display:block}
 .tag.cat{color:var(--text); border-color:var(--line)}
 .cat-section[hidden]{display:none}
 .cat-empty{color:var(--muted); font-size:13.5px; padding:14px 2px}
+/* 已在前面 Tab 展示：横线分区，整块置底 */
+.seen-sep{display:flex; align-items:center; gap:12px; margin:30px 0 12px;
+  color:var(--muted); font-size:12.5px; letter-spacing:.02em}
+.seen-sep::before,.seen-sep::after{content:""; flex:1; height:1px; background:var(--line)}
+.seen-sep em{font-style:normal; opacity:.75}
+.seen-wrap[hidden]{display:none}
 /* 分类导航：移动端为右侧抽屉（点右下/右侧「分类」按钮弹出）；宽屏常驻内容右侧空白 */
 .catfab{
   position:fixed; z-index:15; right:0; top:50%; transform:translateY(-50%);
@@ -192,7 +199,7 @@ details.more .full{
 .why{color:var(--muted); font-size:13.5px; margin:0 0 12px}
 .why::before{content:"为什么值得看 · "; color:var(--accent); font-weight:600}
 .xreason{color:var(--muted); font-size:13px; margin:0 0 10px}
-.xreason::before{content:"排除原因 · "; color:var(--down); font-weight:600}
+.xreason::before{content:"排除说明 · "; color:var(--down); font-weight:600}
 .tags{display:flex; gap:6px; align-items:center; flex-wrap:wrap}
 .tag{font-size:11.5px; padding:2px 8px; border-radius:999px; border:1px solid var(--line); color:var(--muted)}
 .tag.tier-must{color:#fff; background:var(--accent); border-color:var(--accent)}
@@ -380,6 +387,10 @@ function fillView(section){
 function applyCatFilter(){
   document.querySelectorAll('section.view [data-cat]').forEach(el => {
     el.hidden = !!catFilter && el.dataset.cat !== catFilter;
+  });
+  // 顺延分区里没有匹配卡片时，连横线一起收掉
+  document.querySelectorAll('.seen-wrap').forEach(w => {
+    w.hidden = !w.querySelector('[data-cat]:not([hidden])');
   });
   document.querySelectorAll('.catbar button[data-cat-filter]').forEach(b =>
     b.classList.toggle('on', (b.dataset.catFilter || '') === catFilter));
@@ -680,11 +691,15 @@ def category_of(block: dict) -> str:
 
 
 def order_categories(by_cat: dict[str, list]) -> list[tuple[str, list]]:
-    """按固定顺序排分类；未知分类（旧 digest 里的历史类）不丢，排在末尾按数量降序。"""
+    """用户方向在前，历史/AI 自定义分类按名称或数量在后，fallback 最后。"""
     by_cat = dict(by_cat)
-    ordered = [(c, by_cat.pop(c))
-               for c in CATEGORY_ORDER + LEGACY_CATEGORY_ORDER if c in by_cat]
-    ordered += sorted(by_cat.items(), key=lambda kv: -len(kv[1]))
+
+    def weight(value) -> int:
+        return value if isinstance(value, int) else len(value)
+
+    ordered = [(c, by_cat.pop(c)) for c in CATEGORY_ORDER if c in by_cat]
+    ordered += sorted(by_cat.items(),
+                      key=lambda kv: (item_rules.category_rank(kv[0]), -weight(kv[1])))
     return ordered
 
 
@@ -717,6 +732,9 @@ def collect_categories(vm: dict) -> list[tuple[str, int]]:
         else:
             for block in groups:
                 add(category_of(block), block)
+    for row in views.get("all_settled") or []:
+        if row.get("item"):
+            add(category_of(row["item"]), row["item"])
     return [(cat, counts[cat]) for cat, _ in order_categories(counts)]
 
 
@@ -1248,6 +1266,42 @@ def build_view_content(structured: dict, digest: dict) -> dict:
         groups_by_cat.setdefault(category_of(b), []).append(b)
     ordered = order_categories(groups_by_cat)
 
+    # 静态「已在前面的 Tab 展示」分区。
+    # 规则只看内容集合是否被更窄的 Tab 完整包含，不跟随滚动或切换实时变化：
+    #   必看 ⊂ 全部；感兴趣 ⊂ 全部；感兴趣 ⊂ 可能有价值。
+    # 命中的块从上方列表移到底部，用一条横线隔开，并注明来自哪个 Tab。
+    must_ids = {_ckey(c) for c in expand(is_must)}
+    mine_ids = {_ckey(c) for c in expand(is_mine)}
+
+    def ids_of(block: dict) -> set[str]:
+        if block.get("kind") == "content_group":
+            return {_ckey(c) for c in block.get("cards") or []}
+        return {_ckey(block)}
+
+    def showed_in(block: dict) -> str:
+        ids = ids_of(block)
+        if not ids:
+            return ""
+        if ids <= must_ids:
+            return "必看"
+        if ids <= mine_ids:
+            return "感兴趣"
+        return ""
+
+    all_groups: list[dict] = []
+    all_settled: list[dict] = []
+    for cat, blocks in ordered:
+        head = [b for b in blocks if not showed_in(b)]
+        tail = [{"item": b, "from": showed_in(b)} for b in blocks if showed_in(b)]
+        if head:
+            all_groups.append({"category": cat, "items": head})
+        all_settled.extend(tail)
+
+    maybe_blocks = make_blocks(expand(is_maybe))
+    maybe_settled = [{"item": b, "from": "感兴趣"} for b in maybe_blocks
+                     if ids_of(b) <= mine_ids]
+    maybe_head = [b for b in maybe_blocks if not ids_of(b) <= mine_ids]
+
     # 翻译统计：按内容项来源帖子算（非中文的才计「需要翻译」）
     need_tr = 0
     translated = 0
@@ -1282,8 +1336,10 @@ def build_view_content(structured: dict, digest: dict) -> dict:
         },
         "views": {
             "must": make_blocks(expand(is_must)),
-            "all": [{"category": c, "items": bl} for c, bl in ordered],
-            "maybe": make_blocks(expand(is_maybe)),
+            "all": all_groups,
+            "all_settled": all_settled,
+            "maybe": maybe_head,
+            "maybe_settled": maybe_settled,
             "mine": make_blocks(expand(is_mine)),
             # 已排除保持原口径：只展示组内的 excluded 成员，不把已入选内容混进来
             "excluded": make_blocks(excluded),
@@ -1463,8 +1519,8 @@ def cluster_html(cl: dict, *, excluded: bool = False, show_event: bool = True) -
                 if cl.get("overview") else "")
     why = f'<p class="why">{esc(cl["why"])}</p>' if cl.get("why") else ""
     # 已排除：只有整组原因一致时才在组卡上写一次，避免把单条的原因安给整组
-    xreason = (f'<p class="xreason">{esc(cl["exclude_reason"])}</p>'
-               if excluded and cl.get("exclude_reason") else "")
+    xreason = (f'<p class="xreason">{esc(cl.get("exclude_reason") or "未说明原因")}</p>'
+               if excluded else "")
     if topic and show_event:
         head = (f'<div class="card-head">'
                 f'<span class="tag event">同一个观点</span>'
@@ -1532,7 +1588,7 @@ def group_html(block: dict, *, excluded: bool = False) -> str:
     mine_html = '<span class="tag mine">★ 命中兴趣</span>' if block.get("relevance") == "high" else ""
     views = "".join(eview_html(v) for v in block["views"])
     why = f'<p class="why">{esc(block["why"])}</p>' if block.get("why") else ""
-    xreason = f'<p class="xreason">{esc(block["exclude_reason"])}</p>' if excluded else ""
+    xreason = f'<p class="xreason">{esc(block.get("exclude_reason") or "未说明原因")}</p>' if excluded else ""
     return (
         f'<article class="card event-card{" excluded" if excluded else ""}" '
         f'data-id="{esc(ids[0])}" data-cat="{esc(category_of(block))}">'
@@ -1650,8 +1706,8 @@ def content_html(card: dict, *, excluded: bool = False) -> str:
     n = len(card.get("tweet_ids") or [])
     summary = f'<p class="summary">{esc(card["summary"])}</p>' if card.get("summary") else ""
     why = f'<p class="why">{esc(card["why"])}</p>' if card.get("why") else ""
-    xreason = (f'<p class="xreason">{esc(card["exclude_reason"])}</p>'
-               if excluded and card.get("exclude_reason") else "")
+    xreason = (f'<p class="xreason">{esc(card.get("exclude_reason") or "未说明原因")}</p>'
+               if excluded else "")
     sources = sources_html(card, excluded=excluded)
     head = (
         f'<div class="card-head">'
@@ -1700,6 +1756,29 @@ def content_group_html(block: dict, *, excluded: bool = False) -> str:
     )
 
 
+def settled_html(rows: list[dict]) -> str:
+    """「已在前面的 Tab 展示」分区：一条横线 + 注明来源，全部置底。"""
+    rows = [r for r in rows or [] if r.get("item")]
+    if not rows:
+        return ""
+    labels: list[str] = []
+    for r in rows:
+        label = (r.get("from") or "").strip()
+        if label and label not in labels:
+            labels.append(label)
+    if len(labels) == 1:
+        title = f'已在「{labels[0]}」中展示'
+    elif labels:
+        title = "已在前面 Tab 展示（" + " / ".join(labels) + "）"
+    else:
+        title = "已在前面的 Tab 展示"
+    n = sum(block_posts(r["item"]) for r in rows)
+    cards = "".join(card_html(r["item"]) for r in rows)
+    return (f'<div class="seen-wrap">'
+            f'<div class="seen-sep"><span>{esc(title)}</span><em>{n} 条</em></div>'
+            f'{cards}</div>')
+
+
 def card_html(card: dict, *, excluded: bool = False, show_event: bool = True) -> str:
     if card.get("kind") == "group":
         return group_html(card, excluded=excluded)
@@ -1729,7 +1808,7 @@ def card_html(card: dict, *, excluded: bool = False, show_event: bool = True) ->
         else:
             body = f'<p class="body">{esc(body_text)}</p>'
     why = f'<p class="why">{esc(card["why"])}</p>' if card.get("why") else ""
-    xreason = f'<p class="xreason">{esc(card["exclude_reason"])}</p>' if excluded else ""
+    xreason = f'<p class="xreason">{esc(card.get("exclude_reason") or "未说明原因")}</p>' if excluded else ""
     summary_html = (f'<p class="summary">{esc(card["summary"])}</p>'
                     if card.get("summary") else "")
     return (
@@ -1824,11 +1903,16 @@ def render_html(vm: dict) -> str:
     parts.append('<section class="view" data-view="all">')
     parts.append('<button class="catfab" type="button" aria-label="分类导航">分类</button>')
     parts.append('<div class="catmask" aria-hidden="true"></div>')
+    settled_by_cat: dict[str, int] = {}
+    for row in vm["views"].get("all_settled") or []:
+        cat = category_of(row["item"])
+        settled_by_cat[cat] = settled_by_cat.get(cat, 0) + block_posts(row["item"])
     parts.append('<nav class="catnav on">'
                  '<div class="catnav-head"><span>分类导航</span>'
                  '<button class="catnav-x" type="button" aria-label="关闭">×</button></div>')
     for i, group in enumerate(groups):
-        n = sum(block_posts(b) for b in group["items"])
+        n = (sum(block_posts(b) for b in group["items"])
+             + settled_by_cat.get(group["category"], 0))
         parts.append(f'<button class="cat-jump" data-target="cat-{i}">'
                      f'{esc(group["category"])}<span class="n">{n}</span></button>')
     parts.append("</nav>")
@@ -1839,7 +1923,8 @@ def render_html(vm: dict) -> str:
         all_body.append(f'<div class="cat-section" data-cat="{esc(cat)}">'
                         f'<h2 class="cat-title" id="cat-{i}">{esc(cat)}</h2>'
                         f'{cards}</div>')
-    parts.append('<template class="view-tpl">' + "".join(all_body) + '</template>')
+    parts.append('<template class="view-tpl">' + "".join(all_body)
+                 + settled_html(vm["views"].get("all_settled")) + '</template>')
     parts.append(CAT_EMPTY + "</section>")
 
     maybe_body = ['<div class="foot">判断时拿不准、或者信息有点意思但不够进日报的。</div>']
@@ -1847,11 +1932,12 @@ def render_html(vm: dict) -> str:
         maybe_body.extend(card_html(c) for c in vm["views"]["maybe"])
     else:
         maybe_body.append('<div class="foot">今天没有中间档的条目。</div>')
+    maybe_body.append(settled_html(vm["views"].get("maybe_settled")))
     parts.append('<section class="view" data-view="maybe">'
                  '<template class="view-tpl">' + "".join(maybe_body) + '</template>'
                  + CAT_EMPTY + '</section>')
 
-    excluded_body = ['<div class="foot">没被选中的帖子和排除原因。</div>']
+    excluded_body = ['<div class="foot">没被选中的帖子；写了原因的会显示，没写就是未说明原因。</div>']
     if excluded:
         excluded_body.extend(card_html(c, excluded=True) for c in excluded)
     else:
@@ -1964,6 +2050,12 @@ def render_markdown(vm: dict) -> str:
         for c in group["items"]:
             lines += _md_card(c)
         lines.append("")
+    settled = vm["views"].get("all_settled") or []
+    if settled:
+        lines.append("## 已在前面的 Tab 展示")
+        for row in settled:
+            lines += _md_card(row["item"])
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -1983,16 +2075,20 @@ def write(vm: dict, name: str) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", default=common.today_cst())
+    ap.add_argument("--digest", default=None,
+                    help="指定 digest 文件（默认 src/data/digest/<date>.json；测试可指向 renders）")
     ap.add_argument("--out", default=None, help="输出文件名（不含扩展名），默认 <date>")
     args = ap.parse_args()
 
     structured = common.load_json(common.structured_path(args.date))
-    digest = common.load_json(common.digest_path(args.date))
+    digest_file = os.path.abspath(args.digest) if args.digest \
+        else common.digest_path(args.date)
+    digest = common.load_json(digest_file)
     if not structured:
         print(f"没有结构化数据：{common.structured_path(args.date)}，先跑 build.py", file=sys.stderr)
         return 1
     if not digest:
-        print(f"没有判断结果：{common.digest_path(args.date)}，先让 AI 生成", file=sys.stderr)
+        print(f"没有判断结果：{digest_file}，先让 AI 生成", file=sys.stderr)
         return 1
 
     vm = build_view(structured, digest)

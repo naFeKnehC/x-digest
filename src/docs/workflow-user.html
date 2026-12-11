@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>x-digest 每日日报 · 使用说明</title>
+<style>
+:root{
+  --bg:#f7f7f5; --card:#fff; --text:#1a1a18; --muted:#6b6b66;
+  --line:#e6e6e1; --accent:#2f5d50; --accent-soft:#eaf1ee;
+  --must:#b4483c; --must-soft:#f7ecea;
+  --maybe:#8a6a1f; --maybe-soft:#f7f1e3;
+  --tab:#e9e9e4;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#141413; --card:#1e1e1c; --text:#ecece8; --muted:#9a9a94;
+    --line:#2e2e2b; --accent:#7fc4ac; --accent-soft:#1d2a26;
+    --must:#e07b6e; --must-soft:#2c1f1d;
+    --maybe:#d9b46a; --maybe-soft:#2a2418;
+    --tab:#262624;
+  }
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0; background:var(--bg); color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",
+              "Microsoft YaHei",system-ui,sans-serif;
+  line-height:1.7; font-size:15px; overflow-wrap:break-word;
+  -webkit-text-size-adjust:100%;
+}
+.wrap{max-width:720px; margin:0 auto; padding:32px 16px 72px}
+a{color:var(--accent)}
+
+.eyebrow{font-size:12px; letter-spacing:.14em; color:var(--accent); font-weight:700; margin:0 0 10px}
+h1{font-size:26px; line-height:1.32; margin:0 0 12px; letter-spacing:-.01em}
+.lede{font-size:15px; color:var(--muted); margin:0 0 16px}
+.chips{display:flex; flex-wrap:wrap; gap:8px; margin:0}
+.chips span{font-size:12.5px; padding:4px 11px; border-radius:999px; background:var(--tab); color:var(--muted)}
+
+.toc{display:flex; flex-wrap:wrap; gap:8px; margin:22px 0 0; padding:0; list-style:none}
+.toc a{
+  display:inline-block; font-size:13px; text-decoration:none;
+  border:1px solid var(--line); background:var(--card);
+  padding:5px 12px; border-radius:999px;
+}
+.toc a:hover{border-color:var(--accent)}
+
+section{margin-top:40px}
+.sec-head{display:flex; align-items:baseline; gap:10px; margin:0 0 14px}
+.sec-num{font-size:12px; font-weight:700; color:var(--accent); letter-spacing:.08em; flex:none}
+h2{font-size:19px; margin:0; letter-spacing:-.01em}
+p{margin:0 0 12px}
+
+/* 三张要点卡 */
+.grid{display:grid; gap:10px; grid-template-columns:1fr}
+@media (min-width:560px){.grid-3{grid-template-columns:repeat(3,1fr)}}
+.fact{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px}
+.fact svg{width:20px; height:20px; color:var(--accent); margin-bottom:8px; display:block}
+.fact b{display:block; font-size:14.5px; margin-bottom:2px}
+.fact p{font-size:13.5px; color:var(--muted); margin:0; line-height:1.6}
+
+/* 时间线 */
+.timeline{list-style:none; margin:0; padding:0; position:relative}
+.timeline::before{
+  content:""; position:absolute; left:15px; top:12px; bottom:16px;
+  width:2px; background:var(--line); border-radius:2px;
+}
+.tl{position:relative; padding:0 0 16px 46px}
+.tl:last-child{padding-bottom:0}
+.tl-num{
+  position:absolute; left:0; top:0; width:32px; height:32px; border-radius:50%;
+  background:var(--card); border:2px solid var(--accent); color:var(--accent);
+  font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center;
+}
+.tl-body{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 14px}
+.tl-body h3{font-size:15px; margin:0 0 4px; line-height:1.4}
+.tl-body p{font-size:13.8px; color:var(--muted); margin:0}
+.tl-sub{margin:7px 0 0; padding:0; list-style:none; font-size:13.5px; color:var(--muted)}
+.tl-sub li{position:relative; padding-left:14px; margin-top:3px}
+.tl-sub li::before{content:"·"; position:absolute; left:2px; color:var(--accent); font-weight:700}
+
+/* 页面层次示意 */
+.demo{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 14px}
+.demo-group{background:var(--accent-soft); border-left:3px solid var(--accent); border-radius:8px; padding:11px 12px}
+.demo-group-head{font-size:13px; font-weight:700; color:var(--accent); margin-bottom:8px}
+.demo-group-head span{font-weight:400; color:var(--muted); font-size:12.5px; margin-left:4px}
+.demo-item{background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 11px; margin-top:8px}
+.demo-item b{font-size:13.5px; display:block}
+.demo-item p{font-size:12.8px; color:var(--muted); margin:2px 0 6px}
+.demo-src{
+  font-size:12.3px; color:var(--muted); background:var(--tab);
+  border-radius:6px; padding:6px 9px;
+}
+.demo-note{font-size:12.5px; color:var(--muted); margin:0}
+
+/* 视图图例 */
+.views{list-style:none; margin:0; padding:0}
+.views li{
+  display:flex; gap:10px; align-items:flex-start;
+  padding:10px 0; border-bottom:1px solid var(--line);
+}
+.views li:last-child{border-bottom:0; padding-bottom:0}
+.views li > div{font-size:13.8px; color:var(--muted); line-height:1.6}
+.views li b{color:var(--text); font-weight:600}
+.vtag{
+  flex:none; display:inline-block; font-size:12px; font-weight:600;
+  padding:2px 10px; border-radius:999px; white-space:nowrap; margin-top:1px;
+}
+.v-must{background:var(--must-soft); color:var(--must)}
+.v-mine{background:var(--accent-soft); color:var(--accent)}
+.v-all{background:var(--tab); color:var(--muted)}
+.v-maybe{background:var(--maybe-soft); color:var(--maybe)}
+.v-ex{background:transparent; color:var(--muted); border:1px dashed var(--line)}
+
+/* 用法条目 */
+.uses{list-style:none; margin:0; padding:0}
+.uses li{
+  position:relative; padding:0 0 12px 24px; font-size:14px;
+}
+.uses li:last-child{padding-bottom:0}
+.uses li::before{
+  content:""; position:absolute; left:4px; top:9px; width:8px; height:8px;
+  border-radius:50%; background:var(--accent);
+}
+.uses b{font-weight:600}
+.uses span{color:var(--muted)}
+
+/* 为什么值得看 */
+.why-card{background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin:0 0 12px}
+.why-card p:last-child{margin:0}
+.why-label{font-size:12px; font-weight:700; color:var(--accent); letter-spacing:.06em; margin:0 0 6px}
+.reasons{list-style:none; margin:0; padding:0; font-size:13.8px; color:var(--muted)}
+.reasons li{position:relative; padding:5px 0 5px 16px; border-bottom:1px dashed var(--line)}
+.reasons li:last-child{border-bottom:0}
+.reasons li::before{content:"×"; position:absolute; left:0; top:4px; color:var(--muted); font-weight:600}
+
+footer{
+  margin-top:44px; padding-top:14px; border-top:1px solid var(--line);
+  font-size:12.5px; color:var(--muted);
+}
+footer p{margin:0 0 6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <p class="eyebrow">x-digest</p>
+    <h1>x-digest 每日日报 · 使用说明</h1>
+    <p class="lede">每天一份中文日报，把 X 列表里值得看的帖子挑出来、讲清楚。这份说明告诉你它是什么、一天是怎么来的、页面该怎么读。</p>
+    <div class="chips"><span>只读</span><span>每天更新</span><span>无需登录</span><span>离线可读</span></div>
+    <ul class="toc">
+      <li><a href="#what">它是什么</a></li>
+      <li><a href="#flow">一天怎么来</a></li>
+      <li><a href="#read">页面怎么读</a></li>
+      <li><a href="#why">为什么值得看</a></li>
+      <li><a href="#use">怎么用</a></li>
+    </ul>
+  </header>
+
+  <section id="what">
+    <div class="sec-head"><span class="sec-num">01</span><h2>它是什么</h2></div>
+    <p>你关注了一个 X 列表「值得关注」。这个列表每天会冒出很多帖子：有真东西，也有闲聊、玩梗和广告。日报做的事，就是把这些帖子过一遍，只留下值得花时间看的，写成一份中文摘要。</p>
+    <div class="grid grid-3">
+      <div class="fact">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10" width="15" height="10" rx="2.5"/><path d="M8 10V7.5a4 4 0 0 1 8 0V10"/></svg>
+        <b>只读，不动你的账号</b>
+        <p>只读取列表里的帖子，不发帖、不点赞、不关注，也不修改列表。</p>
+      </div>
+      <div class="fact">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l1.9 5.2 5.2 1.9-5.2 1.9L12 17.7l-1.9-5.2L4.9 10.6l5.2-1.9z"/></svg>
+        <b>AI 帮你先看一遍</b>
+        <p>判断哪些值得看、哪些可以跳过，并给每条入选内容写清楚理由。</p>
+      </div>
+      <div class="fact">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4"/><path d="M9.5 12h5M9.5 15.5h5"/></svg>
+        <b>中文呈现</b>
+        <p>非中文帖子配中文译文，专业名词附白话解释，不用懂行话也能读。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="flow">
+    <div class="sec-head"><span class="sec-num">02</span><h2>一天是怎么来的</h2></div>
+    <p>每天你打开的那一页，背后会经过六步。抓取和整理由程序自动完成，判断和写作由 AI 完成，最后生成一个可以直接打开的页面。</p>
+
+    <ol class="timeline">
+      <li class="tl">
+        <span class="tl-num">1</span>
+        <div class="tl-body">
+          <h3>抓取新帖</h3>
+          <p>从你关注的列表里，把上次之后新出现的帖子收进来。前一天已经收过的帖子会自动跳过，不重复计数。</p>
+        </div>
+      </li>
+      <li class="tl">
+        <span class="tl-num">2</span>
+        <div class="tl-body">
+          <h3>整理成来源包</h3>
+          <p>把转推、引用都归到它们讨论的那条原帖下面，按「同一串讨论」打包。这样同一件事不会散成一堆零散条目。</p>
+        </div>
+      </li>
+      <li class="tl">
+        <span class="tl-num">3</span>
+        <div class="tl-body">
+          <h3>AI 先粗筛，再逐包判断</h3>
+          <p>先做两件事，顺序固定：</p>
+          <ul class="tl-sub">
+            <li><b>粗筛：</b>找出正文只抓到一半的长帖，把全文补上，避免只看半句话就误判。</li>
+            <li><b>逐包判断：</b>对每一串讨论判断「值不值得展开」。不值得的整包放下，不占用后面的篇幅。</li>
+          </ul>
+        </div>
+      </li>
+      <li class="tl">
+        <span class="tl-num">4</span>
+        <div class="tl-body">
+          <h3>聚焦同一事件，合并</h3>
+          <p>围绕同一件事的多条帖子合成一个「内容项」，观点不同也放在一起对照。几个内容项如果指向同一个趋势，再组成「主题组」。</p>
+        </div>
+      </li>
+      <li class="tl">
+        <span class="tl-num">5</span>
+        <div class="tl-body">
+          <h3>写成中文摘要和译文</h3>
+          <p>给每个内容项写一句中文摘要和「为什么值得看」，非中文帖子配上译文，可能看不懂的专业名词补一句白话解释。</p>
+        </div>
+      </li>
+      <li class="tl">
+        <span class="tl-num">6</span>
+        <div class="tl-body">
+          <h3>生成页面</h3>
+          <p>把当天所有内容排成一页，按「必看 / 全部 / 感兴趣」等视图分组，生成一个不依赖网络的网页文件。</p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <section id="read">
+    <div class="sec-head"><span class="sec-num">03</span><h2>页面怎么读</h2></div>
+    <p>打开页面后，从上往下是一条从「今天发生了什么」到「细节」的路径。</p>
+
+    <div class="demo" aria-label="页面层次示意">
+      <div class="demo-group">
+        <div class="demo-group-head">主题组 · 同一个趋势下的几件事<span>整体总结</span></div>
+        <div class="demo-item">
+          <b>内容项 · 一件事</b>
+          <p>一句中文摘要，再加一句「为什么值得看」</p>
+          <div class="demo-src">来源帖子 · 根帖 / 引用 / 转推，每条都能点回原帖</div>
+        </div>
+        <div class="demo-item">
+          <b>内容项 · 另一件事</b>
+          <p>和上面的事有共同趋势，所以放在同一组里连读</p>
+          <div class="demo-src">来源帖子 · 根帖 / 引用 / 转推，每条都能点回原帖</div>
+        </div>
+      </div>
+      <p class="demo-note" style="margin-top:10px">不属于任何主题组的内容项，会单独成卡，结构和上面一致。</p>
+    </div>
+
+    <ul class="views">
+      <li>
+        <span class="vtag v-mine">导读</span>
+        <div>页面最上方，<b>当天最重要的三件事</b>，一行一条。先看这里就知道今天值不值得细读。</div>
+      </li>
+      <li>
+        <span class="vtag v-must">必看</span>
+        <div><b>每天 3–5 条</b>，当天最值得看的。如果只看一部分，从这里开始。</div>
+      </li>
+      <li>
+        <span class="vtag v-mine">感兴趣</span>
+        <div>命中你关注方向的帖子，主要是<b>投资与交易、AI 产品与工作流、模型能力与研究</b>。标着「★ 命中兴趣」的内容都在这里。</div>
+      </li>
+      <li>
+        <span class="vtag v-all">全部</span>
+        <div>所有入选内容，按主题组织，适合想完整过一遍的时候。</div>
+      </li>
+      <li>
+        <span class="vtag v-maybe">可能有价值</span>
+        <div><b>暂留</b>的内容：信息偏少或价值不确定，没进必看，但可能对你有参考。</div>
+      </li>
+      <li>
+        <span class="vtag v-ex">已排除</span>
+        <div>没选上的帖子<b>不会悄悄消失</b>，在这里列出，并写明为什么排除。</div>
+      </li>
+    </ul>
+    <p style="margin-top:12px">每一层都可以往下点：主题组 → 内容项 → 来源帖子。想看原始讨论，点每条来源下的「查看帖子」，会跳到 X 上的原帖。</p>
+  </section>
+
+  <section id="why">
+    <div class="sec-head"><span class="sec-num">04</span><h2>为什么值得看</h2></div>
+    <div class="why-card">
+      <p class="why-label">每条入选内容都有</p>
+      <p>入选内容下面会有一句「为什么值得看」，写的是<b>价值或风险</b>：它能帮你理解什么、可能影响什么、哪里需要警惕。它不是摘要的重复，而是告诉你「这 30 秒花得值不值」。</p>
+    </div>
+    <p style="font-size:13.8px;color:var(--muted)">没选上的内容会给出排除原因，通常属于这几类：</p>
+    <ul class="reasons">
+      <li>纯情绪或玩梗，没有可用信息</li>
+      <li>同一事件的重复表达，已由代表帖覆盖</li>
+      <li>推广、引流或促销内容</li>
+      <li>个股交易细节，对非持仓者没有普适价值</li>
+      <li>闲聊或生活日常</li>
+      <li>片段或纯链接，信息量不足以单独成条</li>
+    </ul>
+  </section>
+
+  <section id="use">
+    <div class="sec-head"><span class="sec-num">05</span><h2>怎么用</h2></div>
+    <ul class="uses">
+      <li><b>直接打开就行。</b><span>双击网页文件，手机或电脑的浏览器都能看，不用登录，也不用启动任何服务。</span></li>
+      <li><b>断网也能读正文。</b><span>文字和排版都在文件里；头像是从 X 加载的，网络受限时可能显示成首字母，不影响内容。</span></li>
+      <li><b>不会重复刷屏。</b><span>同一事件的多条帖子已经合并成一个内容项，不同观点会在里面并列，而不是一条条重复出现。</span></li>
+      <li><b>想深挖就点原帖。</b><span>每条来源帖子都带原帖链接，点「查看帖子」回到 X 上看完整讨论和评论。</span></li>
+      <li><b>按日期归档。</b><span>每天一份页面，存在对应日期的目录里，旧日报随时还能打开。</span></li>
+    </ul>
+  </section>
+
+  <footer>
+    <p>只读 · 不发帖 · 不点赞 · 不关注 · 不修改列表</p>
+    <p>想了解背后的技术实现，看同目录的 <a href="workflow.html">workflow.html</a>。</p>
+  </footer>
+
+</div>
+</body>
+</html>
